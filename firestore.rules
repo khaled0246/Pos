@@ -1,0 +1,280 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'khaledgodaacc@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+             (!('activeBusinessId' in data) || (data.activeBusinessId is string && data.activeBusinessId.size() <= 128)) &&
+             (!('languageCode' in data) || (data.languageCode in ['ar', 'en'])) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPlatformSubscription(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 180 &&
+             (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120)) &&
+             data.planTier in ['TRIAL', 'FREE', 'MONTHLY', 'YEARLY'] &&
+             data.status in ['ACTIVE', 'TRIALING', 'EXPIRED', 'SUSPENDED'] &&
+             data.maxBranches is int && data.maxBranches >= 1 && data.maxBranches <= 500 &&
+             data.maxEmployees is int && data.maxEmployees >= 1 && data.maxEmployees <= 2000 &&
+             (!('monthlyPriceEgp' in data) || data.monthlyPriceEgp is number) &&
+             (!('trialEndsAtMillis' in data) || data.trialEndsAtMillis is int) &&
+             (!('renewsAtMillis' in data) || data.renewsAtMillis is int) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBusinessRecord(data, userId, businessId) {
+      return data.userId is string && data.userId == userId &&
+             data.businessId is string && data.businessId == businessId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.storeType is string && data.storeType.size() >= 1 && data.storeType.size() <= 80 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+             (!('taxNumber' in data) || (data.taxNumber is string && data.taxNumber.size() <= 60)) &&
+             data.currencyCode is string && data.currencyCode.size() >= 2 && data.currencyCode.size() <= 10 &&
+             data.taxEnabled is bool &&
+             data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
+             (!('receiptFooter' in data) || (data.receiptFooter is string && data.receiptFooter.size() <= 300)) &&
+             data.updatedAtEpoch is int && data.updatedAtEpoch >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncDocument(data, userId, docId, expectedEntityType) {
+      return data.userId is string && data.userId == userId &&
+             data.businessId is string && isValidId(data.businessId) &&
+             data.entityId is string && data.entityId == docId &&
+             data.entityType is string && data.entityType == expectedEntityType &&
+             (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128)) &&
+             (!('title' in data) || (data.title is string && data.title.size() <= 200)) &&
+             (!('status' in data) || (data.status is string && data.status.size() <= 60)) &&
+             (!('amount' in data) || data.amount is number) &&
+             (!('quantity' in data) || data.quantity is number) &&
+             (!('deleted' in data) || data.deleted is bool) &&
+             data.payload is map && data.payload.keys().size() <= 60 &&
+             data.updatedAtEpoch is int && data.updatedAtEpoch >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'email', 'activeBusinessId', 'languageCode', 'createdAt', 'updatedAt']) &&
+                       isValidUserAccount(incoming(), userId);
+      allow update: if isValidId(userId) && isOwner(userId) &&
+                       isValidUserAccount(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'activeBusinessId', 'languageCode', 'updatedAt']);
+      allow delete: if false;
+
+      match /businesses/{businessId} {
+        allow get: if isValidId(businessId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(businessId) && isOwner(userId) &&
+                         incoming().keys().hasAll(['userId', 'businessId', 'name', 'storeType', 'currencyCode', 'taxEnabled', 'taxRatePercent', 'updatedAtEpoch', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'businessId', 'name', 'storeType', 'phone', 'address', 'taxNumber', 'currencyCode', 'taxEnabled', 'taxRatePercent', 'receiptFooter', 'updatedAtEpoch', 'createdAt', 'updatedAt']) &&
+                         isValidBusinessRecord(incoming(), userId, businessId);
+        allow update: if isValidId(businessId) && isOwner(userId) &&
+                         isValidBusinessRecord(incoming(), userId, businessId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'storeType', 'phone', 'address', 'taxNumber', 'currencyCode', 'taxEnabled', 'taxRatePercent', 'receiptFooter', 'updatedAtEpoch', 'updatedAt']);
+        allow delete: if isValidId(businessId) && isOwner(userId);
+      }
+
+      match /branches/{branchId} {
+        allow get: if isValidId(branchId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(branchId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, branchId, 'BRANCH');
+        allow update: if isValidId(branchId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, branchId, 'BRANCH') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(branchId) && isOwner(userId);
+      }
+
+      match /warehouses/{warehouseId} {
+        allow get: if isValidId(warehouseId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(warehouseId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, warehouseId, 'WAREHOUSE');
+        allow update: if isValidId(warehouseId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, warehouseId, 'WAREHOUSE') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(warehouseId) && isOwner(userId);
+      }
+
+      match /employees/{employeeId} {
+        allow get: if isValidId(employeeId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(employeeId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, employeeId, 'EMPLOYEE');
+        allow update: if isValidId(employeeId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, employeeId, 'EMPLOYEE') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(employeeId) && isOwner(userId);
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isValidId(categoryId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(categoryId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, categoryId, 'CATEGORY');
+        allow update: if isValidId(categoryId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, categoryId, 'CATEGORY') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(categoryId) && isOwner(userId);
+      }
+
+      match /products/{productId} {
+        allow get: if isValidId(productId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(productId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, productId, 'PRODUCT');
+        allow update: if isValidId(productId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, productId, 'PRODUCT') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(productId) && isOwner(userId);
+      }
+
+      match /product_variants/{variantId} {
+        allow get: if isValidId(variantId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(variantId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, variantId, 'PRODUCT_VARIANT');
+        allow update: if isValidId(variantId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, variantId, 'PRODUCT_VARIANT') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(variantId) && isOwner(userId);
+      }
+
+      match /customers/{customerId} {
+        allow get: if isValidId(customerId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(customerId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, customerId, 'CUSTOMER');
+        allow update: if isValidId(customerId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, customerId, 'CUSTOMER') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(customerId) && isOwner(userId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(supplierId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(supplierId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, supplierId, 'SUPPLIER');
+        allow update: if isValidId(supplierId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, supplierId, 'SUPPLIER') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(supplierId) && isOwner(userId);
+      }
+
+      match /sales/{saleId} {
+        allow get: if isValidId(saleId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(saleId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, saleId, 'SALE');
+        allow update: if isValidId(saleId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, saleId, 'SALE') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(saleId) && isOwner(userId);
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(purchaseId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(purchaseId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, purchaseId, 'PURCHASE');
+        allow update: if isValidId(purchaseId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, purchaseId, 'PURCHASE') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(purchaseId) && isOwner(userId);
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isValidId(paymentId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(paymentId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, paymentId, 'PAYMENT');
+        allow update: if isValidId(paymentId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, paymentId, 'PAYMENT') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(expenseId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(expenseId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, expenseId, 'EXPENSE');
+        allow update: if isValidId(expenseId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, expenseId, 'EXPENSE') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(expenseId) && isOwner(userId);
+      }
+
+      match /stock_movements/{movementId} {
+        allow get: if isValidId(movementId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(movementId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, movementId, 'STOCK_MOVEMENT');
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /cash_registers/{registerId} {
+        allow get: if isValidId(registerId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(registerId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, registerId, 'CASH_REGISTER');
+        allow update: if isValidId(registerId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, registerId, 'CASH_REGISTER') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if false;
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(notificationId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(notificationId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, notificationId, 'NOTIFICATION');
+        allow update: if isValidId(notificationId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, notificationId, 'NOTIFICATION') && incoming().createdAt == existing().createdAt && incoming().userId == existing().userId && incoming().entityId == existing().entityId;
+        allow delete: if isValidId(notificationId) && isOwner(userId);
+      }
+
+      match /audit_logs/{logId} {
+        allow get: if isValidId(logId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(logId) && isOwner(userId) && isValidSyncDocument(incoming(), userId, logId, 'AUDIT_LOG');
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    match /platform_subscriptions/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && (isOwner(userId) || isAdmin()) &&
+                       incoming().keys().hasAll(['userId', 'ownerEmail', 'planTier', 'status', 'maxBranches', 'maxEmployees', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'ownerEmail', 'businessName', 'planTier', 'status', 'maxBranches', 'maxEmployees', 'monthlyPriceEgp', 'trialEndsAtMillis', 'renewsAtMillis', 'createdAt', 'updatedAt']) &&
+                       isValidPlatformSubscription(incoming(), userId) &&
+                       (isAdmin() || incoming().status in ['TRIALING', 'ACTIVE']);
+      allow update: if isValidId(userId) && (isOwner(userId) || isAdmin()) &&
+                       isValidPlatformSubscription(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isAdmin() || (
+                         existing().status != 'SUSPENDED' &&
+                         incoming().status in ['TRIALING', 'ACTIVE'] &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'planTier', 'status', 'maxBranches', 'maxEmployees', 'monthlyPriceEgp', 'renewsAtMillis', 'updatedAt'])
+                       ));
+      allow delete: if false;
+    }
+  }
+}

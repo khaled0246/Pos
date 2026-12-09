@@ -1,0 +1,161 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated store owner account profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "activeBusinessId": { "type": "string" },
+        "languageCode": { "type": "string", "enum": ["ar", "en"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "email", "createdAt", "updatedAt"]
+    },
+    "PlatformSubscription": {
+      "title": "PlatformSubscription",
+      "description": "SaaS subscription plan, 14-day trial, branch/staff limits, and account status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "businessName": { "type": "string" },
+        "planTier": { "type": "string", "enum": ["TRIAL", "FREE", "MONTHLY", "YEARLY"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "TRIALING", "EXPIRED", "SUSPENDED"] },
+        "maxBranches": { "type": "integer" },
+        "maxEmployees": { "type": "integer" },
+        "monthlyPriceEgp": { "type": "number" },
+        "trialEndsAtMillis": { "type": "integer" },
+        "renewsAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ownerEmail", "planTier", "status", "maxBranches", "maxEmployees", "createdAt", "updatedAt"]
+    },
+    "BusinessRecord": {
+      "title": "BusinessRecord",
+      "description": "Tenant business / store configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "storeType": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "taxNumber": { "type": "string" },
+        "currencyCode": { "type": "string" },
+        "taxEnabled": { "type": "boolean" },
+        "taxRatePercent": { "type": "number" },
+        "receiptFooter": { "type": "string" },
+        "updatedAtEpoch": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "businessId", "name", "storeType", "currencyCode", "taxEnabled", "taxRatePercent", "updatedAtEpoch", "createdAt", "updatedAt"]
+    },
+    "SyncDocument": {
+      "title": "SyncDocument",
+      "description": "Typed operational record synced across branches for a tenant business.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessId": { "type": "string" },
+        "entityId": { "type": "string" },
+        "entityType": { "type": "string" },
+        "branchId": { "type": "string" },
+        "title": { "type": "string" },
+        "status": { "type": "string" },
+        "amount": { "type": "number" },
+        "quantity": { "type": "number" },
+        "deleted": { "type": "boolean" },
+        "payload": { "type": "object" },
+        "updatedAtEpoch": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "businessId", "entityId", "entityType", "payload", "updatedAtEpoch", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner user profile and language/active store settings."
+    },
+    "/platform_subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/PlatformSubscription" },
+      "description": "SaaS subscription plan and quota state managed by owner and Super Admin."
+    },
+    "/users/{userId}/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/BusinessRecord" },
+      "description": "Store profiles belonging to the authenticated user."
+    },
+    "/users/{userId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Store branches synced across devices."
+    },
+    "/users/{userId}/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Branch warehouses synced across devices."
+    },
+    "/users/{userId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Employees, roles, and granular permissions."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Product categories."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Products with prices, SKU, barcode, and stock levels."
+    },
+    "/users/{userId}/product_variants/{variantId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Product variants (size, color, model, variant barcode)."
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Customer CRM profiles and credit balances."
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Supplier profiles and payable balances."
+    },
+    "/users/{userId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "POS sales, returns, held carts, and invoice summaries."
+    },
+    "/users/{userId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Supplier purchase invoices and purchase returns."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Customer and supplier payments."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Store operational expenses."
+    },
+    "/users/{userId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Inventory adjustments, damages, counts, and branch/warehouse transfers."
+    },
+    "/users/{userId}/cash_registers/{registerId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Cash register shifts and drawer closing reports."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Low-stock, due invoice, sale, and branch activity notifications."
+    },
+    "/users/{userId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SyncDocument" },
+      "description": "Immutable employee activity audit logs."
+    }
+  }
+}

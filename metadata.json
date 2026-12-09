@@ -1,0 +1,6 @@
+{
+  "name": "Smart POS",
+  "description": "نظام ذكي متكامل لإدارة المحلات والمبيعات والمخزون والفواتير والعملاء والموردين والحسابات والفروع مع مزامنة سحابية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
