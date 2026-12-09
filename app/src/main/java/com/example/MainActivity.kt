@@ -40,6 +40,7 @@ import com.example.ui.auth.StoreOnboardingScreen
 import com.example.ui.screens.*
 import com.example.ui.theme.SmartPosTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -82,8 +83,15 @@ private fun SmartPosRootApp() {
         ThemeMode.DARK -> true
     }
 
-    val currentUser by remember {
+    val firebaseReady = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+
+    val currentUser by remember(firebaseReady) {
         callbackFlow {
+            if (!firebaseReady) {
+                trySend(null)
+                awaitClose { }
+                return@callbackFlow
+            }
             val auth = Firebase.auth
             trySend(auth.currentUser)
             val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -92,7 +100,7 @@ private fun SmartPosRootApp() {
             auth.addAuthStateListener(listener)
             awaitClose { auth.removeAuthStateListener(listener) }
         }
-    }.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    }.collectAsStateWithLifecycle(initialValue = if (firebaseReady) Firebase.auth.currentUser else null)
 
     CompositionLocalProvider(
         LocalStrings provides strings,
