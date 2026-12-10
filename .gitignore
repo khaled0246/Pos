@@ -21,3 +21,7 @@ debug.keystore
 SmartPOS-APK.zip
 *.apk
 
+# Firebase configuration is restored from GitHub Actions Secrets.
+/app/google-services.json
+__pycache__/
+
