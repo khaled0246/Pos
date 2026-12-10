@@ -129,13 +129,3 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
 }
-
-tasks.register<Zip>("packageApkZip") {
-  dependsOn("assembleDebug")
-  from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")) {
-    rename { "SmartPOS.apk" }
-  }
-  archiveFileName.set("SmartPOS-APK.zip")
-  destinationDirectory.set(rootProject.layout.projectDirectory)
-}
-
