@@ -18,4 +18,6 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+SmartPOS-APK.zip
+*.apk
 
