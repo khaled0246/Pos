@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -38,7 +39,8 @@ fun AuthScreen(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -199,6 +201,7 @@ fun AuthScreen(
 
             Box(modifier = Modifier.widthIn(max = 520.dp)) {
                 GoogleSignInButton(
+                    onAuthStart = { errorMessage = null },
                     onAuthSuccess = {
                         errorMessage = null
                         onAuthSuccess()
@@ -207,15 +210,38 @@ fun AuthScreen(
                 )
             }
 
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = onContinueAsGuest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .height(50.dp)
+                    .testTag("guest_trial_button"),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Icon(Icons.Default.PersonOutline, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (strings.isArabic)
+                        "التجربة بدون حساب (حفظ محلي باسم عشوائي)"
+                    else
+                        "Try without account (Local random guest)",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
             Spacer(Modifier.height(12.dp))
             Text(
                 text = if (strings.isArabic)
-                    "تشمل فترة تجريبية مجانية 14 يوماً مع عزل كامل لبيانات كل متجر"
+                    "وضع التجربة يحفظ بياناتك على الهاتف فقط، بينما حساب Google يتيح المزامنة السحابية على Firebase"
                 else
-                    "Includes a 14-day free trial with isolated store cloud storage",
+                    "Guest mode saves locally on your device; Google Sign-In enables Firebase cloud sync",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 500.dp)
             )
         }
     }

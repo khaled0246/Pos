@@ -44,8 +44,6 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 enum class MainTab {
@@ -85,22 +83,24 @@ private fun SmartPosRootApp() {
 
     val firebaseReady = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
 
-    val currentUser by remember(firebaseReady) {
-        callbackFlow {
-            if (!firebaseReady) {
-                trySend(null)
-                awaitClose { }
-                return@callbackFlow
-            }
+    var currentUser by remember(firebaseReady) {
+        mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
+    }
+
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            currentUser = null
+            onDispose { }
+        } else {
             val auth = Firebase.auth
-            trySend(auth.currentUser)
+            currentUser = auth.currentUser
             val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-                trySend(firebaseAuth.currentUser)
+                currentUser = firebaseAuth.currentUser
             }
             auth.addAuthStateListener(listener)
-            awaitClose { auth.removeAuthStateListener(listener) }
+            onDispose { auth.removeAuthStateListener(listener) }
         }
-    }.collectAsStateWithLifecycle(initialValue = if (firebaseReady) Firebase.auth.currentUser else null)
+    }
 
     CompositionLocalProvider(
         LocalStrings provides strings,
@@ -108,7 +108,9 @@ private fun SmartPosRootApp() {
     ) {
         SmartPosTheme(darkTheme = useDarkTheme) {
             val user = currentUser
-            if (user == null) {
+            val guestId = prefs.guestUserId
+            val activeUserId = user?.uid ?: guestId.takeIf { it.isNotBlank() }
+            if (activeUserId == null) {
                 AuthScreen(
                     isDarkTheme = useDarkTheme,
                     onToggleTheme = {
@@ -121,13 +123,36 @@ private fun SmartPosRootApp() {
                             preferences.setLanguage(if (isArabic) "en" else "ar")
                         }
                     },
-                    onAuthSuccess = {}
+                    onAuthSuccess = {
+                        if (firebaseReady) {
+                            currentUser = Firebase.auth.currentUser
+                        }
+                    },
+                    onContinueAsGuest = {
+                        scope.launch {
+                            preferences.startGuestSession(isArabic)
+                        }
+                    }
                 )
             } else {
-                key(user.uid) {
+                val activeEmail = user?.email ?: "$activeUserId@local.guest"
+                val activeName = user?.displayName ?: prefs.guestDisplayName.ifBlank {
+                    if (isArabic) "زائر" else "Guest"
+                }
+                key(activeUserId) {
                     AuthenticatedPosShell(
-                        user = user,
-                        preferences = preferences
+                        userId = activeUserId,
+                        userEmail = activeEmail,
+                        userDisplayName = activeName,
+                        preferences = preferences,
+                        onSignedOut = {
+                            scope.launch {
+                                preferences.clearGuestSession()
+                            }
+                            if (firebaseReady) {
+                                currentUser = Firebase.auth.currentUser
+                            }
+                        }
                     )
                 }
             }
@@ -137,13 +162,16 @@ private fun SmartPosRootApp() {
 
 @Composable
 private fun AuthenticatedPosShell(
-    user: FirebaseUser,
-    preferences: AppPreferences
+    userId: String,
+    userEmail: String,
+    userDisplayName: String,
+    preferences: AppPreferences,
+    onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     val viewModel: MainPosViewModel = viewModel(
-        key = "pos_vm_${user.uid}",
-        factory = remember(user.uid, context) {
+        key = "pos_vm_$userId",
+        factory = remember(userId, context) {
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -153,9 +181,9 @@ private fun AuthenticatedPosShell(
                     val syncCoordinator = PosSyncCoordinator(db, cloudRepo, networkMonitor)
                     val repo = PosRepository(db, syncCoordinator)
                     return MainPosViewModel(
-                        currentUserId = user.uid,
-                        currentUserEmail = user.email ?: "",
-                        currentUserName = user.displayName ?: "",
+                        currentUserId = userId,
+                        currentUserEmail = userEmail,
+                        currentUserName = userDisplayName,
                         repo = repo,
                         syncCoordinator = syncCoordinator,
                         cloudRepo = cloudRepo,
@@ -201,6 +229,7 @@ private fun AuthenticatedPosShell(
             ownerEmail = state.userEmail,
             defaultOwnerName = state.userDisplayName,
             isSubmitting = state.isCreatingStore,
+            onSignOut = onSignedOut,
             onCreateStore = { storeName, storeType, branchName, phone, address, taxNumber, taxEnabled, taxRate ->
                 viewModel.createStore(
                     storeName = storeName,
@@ -338,7 +367,7 @@ private fun AuthenticatedPosShell(
                             viewModel = viewModel,
                             activeSubRoute = moreSubRoute,
                             onSubRouteChange = { moreSubRoute = it },
-                            onSignedOut = {}
+                            onSignedOut = onSignedOut
                         )
                     }
                 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +24,7 @@ fun StoreOnboardingScreen(
     ownerEmail: String,
     defaultOwnerName: String,
     isSubmitting: Boolean,
+    onSignOut: () -> Unit = {},
     onCreateStore: (
         storeName: String,
         storeType: StoreType,
@@ -35,7 +37,15 @@ fun StoreOnboardingScreen(
     ) -> Unit
 ) {
     val strings = LocalStrings.current
-    var storeName by remember { mutableStateOf("") }
+    val isGuest = ownerEmail.endsWith("@local.guest")
+    var storeName by remember(defaultOwnerName, isGuest) {
+        mutableStateOf(
+            if (isGuest) {
+                if (strings.isArabic) "متجر ${defaultOwnerName.ifBlank { "تجريبي" }}"
+                else "Demo ${defaultOwnerName.ifBlank { "Store" }}"
+            } else ""
+        )
+    }
     var selectedType by remember { mutableStateOf(StoreType.GROCERY) }
     var branchName by remember { mutableStateOf(if (strings.isArabic) "الفرع الرئيسي" else "Main Branch") }
     var phone by remember { mutableStateOf("") }
@@ -49,7 +59,12 @@ fun StoreOnboardingScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text(strings.setupStoreTitle, fontWeight = FontWeight.Bold) }
+                title = { Text(strings.setupStoreTitle, fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = onSignOut) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = strings.signOut)
+                    }
+                }
             )
         }
     ) { padding ->

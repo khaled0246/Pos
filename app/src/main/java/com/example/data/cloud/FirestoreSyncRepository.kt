@@ -9,6 +9,7 @@ import com.example.data.local.SubscriptionStatus
 import com.example.data.local.SyncOutboxEntity
 import com.example.data.local.UserEntity
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -21,6 +22,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
@@ -81,17 +83,27 @@ data class CloudSyncDocDto(
 )
 
 class FirestoreSyncRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = if (FirebaseApp.getApps(context).isNotEmpty()) {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        } else {
+            null
+        },
+        auth = if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
     )
 
+    fun isSignedIn(): Boolean = auth?.currentUser != null
+
+    private fun requireDb(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Firebase is not initialized.")
+
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
@@ -100,7 +112,7 @@ class FirestoreSyncRepository(
         return try {
             val uid = requireUserId()
             check(uid == user.id) { "Refusing cross-user profile write." }
-            val docRef = db.collection("users").document(uid)
+            val docRef = requireDb().collection("users").document(uid)
             val snap = docRef.get().await()
             if (snap.exists()) {
                 val updates = mapOf(
@@ -137,7 +149,7 @@ class FirestoreSyncRepository(
         return try {
             val uid = requireUserId()
             val tier = PlanTier.entries.firstOrNull { it.name == user.planTier } ?: PlanTier.TRIAL
-            val docRef = db.collection("platform_subscriptions").document(uid)
+            val docRef = requireDb().collection("platform_subscriptions").document(uid)
             val snap = docRef.get().await()
             val validStatus = SubscriptionStatus.entries
                 .firstOrNull { it.name == user.subscriptionStatus }
@@ -187,7 +199,7 @@ class FirestoreSyncRepository(
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid)
-            val snap = db.collection("platform_subscriptions").document(uid).get().await()
+            val snap = requireDb().collection("platform_subscriptions").document(uid).get().await()
             val dto = if (snap.exists()) {
                 snap.toObject(CloudSubscriptionDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else null
@@ -202,7 +214,8 @@ class FirestoreSyncRepository(
 
     fun observeAllSubscriptionsForAdmin(): Flow<List<CloudSubscriptionDto>> {
         val path = "platform_subscriptions"
-        return db.collection(path)
+        val firestore = db ?: return flowOf(emptyList())
+        return firestore.collection(path)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(CloudSubscriptionDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -236,7 +249,7 @@ class FirestoreSyncRepository(
                 "monthlyPriceEgp" to tier.priceEgp,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.collection("platform_subscriptions").document(targetUserId).update(updates).await()
+            requireDb().collection("platform_subscriptions").document(targetUserId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -251,7 +264,7 @@ class FirestoreSyncRepository(
         return try {
             val uid = requireUserId()
             check(uid == business.ownerUserId)
-            val docRef = db.collection("users").document(uid).collection("businesses").document(business.id)
+            val docRef = requireDb().collection("users").document(uid).collection("businesses").document(business.id)
             val snap = docRef.get().await()
             if (snap.exists()) {
                 val updates = mapOf(
@@ -297,7 +310,7 @@ class FirestoreSyncRepository(
     }
 
     suspend fun pushOutboxItem(item: SyncOutboxEntity): Result<Unit> {
-        val uid = auth.currentUser?.uid
+        val uid = auth?.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val path = "users/$uid/${item.collectionName}/${item.entityId}"
         return try {
@@ -329,7 +342,7 @@ class FirestoreSyncRepository(
                 ?: 0.0
             val deleted = (payloadMap["isDeleted"] as? Boolean) ?: false
 
-            val docRef = db.collection("users").document(uid)
+            val docRef = requireDb().collection("users").document(uid)
                 .collection(item.collectionName).document(item.entityId)
 
             val immutableCollection = item.collectionName in setOf("stock_movements", "audit_logs", "payments")
@@ -384,7 +397,7 @@ class FirestoreSyncRepository(
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid)
-            val snap = db.collection("users").document(uid).collection("businesses").get().await()
+            val snap = requireDb().collection("users").document(uid).collection("businesses").get().await()
             Result.success(snap.toObjects(CloudBusinessDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
         } catch (e: CancellationException) {
             throw e
@@ -399,7 +412,7 @@ class FirestoreSyncRepository(
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid)
-            val snap = db.collection("users").document(uid).collection(collectionName).get().await()
+            val snap = requireDb().collection("users").document(uid).collection(collectionName).get().await()
             Result.success(snap.toObjects(CloudSyncDocDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
         } catch (e: CancellationException) {
             throw e

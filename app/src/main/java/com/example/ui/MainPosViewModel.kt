@@ -782,6 +782,10 @@ class MainPosViewModel(
 
     fun syncNow() {
         viewModelScope.launch {
+            if (!cloudRepo.isSignedIn()) {
+                _snackbar.value = "الوضع التجريبي المحلي مفعّل — سجل بحساب Google للمزامنة مع السحابة"
+                return@launch
+            }
             val pushRes = syncCoordinator.syncPending(currentUserId)
             val pullRes = syncCoordinator.pullFromCloud(currentUserId)
             _snackbar.value = if (pushRes.isSuccess && pullRes.isSuccess) {

@@ -52,14 +52,14 @@ class PosSyncCoordinator(
     val isOnlineFlow: Flow<Boolean> = networkMonitor.isOnlineFlow
 
     fun triggerBackgroundSync(userId: String) {
-        if (userId.isBlank() || !networkMonitor.isCurrentlyOnline()) return
+        if (userId.isBlank() || !cloud.isSignedIn() || !networkMonitor.isCurrentlyOnline()) return
         scope.launch {
             syncPending(userId)
         }
     }
 
     suspend fun syncPending(userId: String): Result<Int> {
-        if (userId.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        if (userId.isBlank() || !cloud.isSignedIn()) return Result.success(0)
         if (!networkMonitor.isCurrentlyOnline()) {
             return Result.failure(IllegalStateException("Offline"))
         }
@@ -102,7 +102,7 @@ class PosSyncCoordinator(
     }
 
     suspend fun pullFromCloud(userId: String): Result<String?> {
-        if (userId.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        if (userId.isBlank() || !cloud.isSignedIn()) return Result.success(null)
         val bizRes = cloud.fetchBusinesses(userId)
         val businesses = bizRes.getOrElse { return Result.failure(it) }
         var firstBusinessId: String? = null

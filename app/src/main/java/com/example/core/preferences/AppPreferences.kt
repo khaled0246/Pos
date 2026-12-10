@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private val Context.posDataStore: DataStore<Preferences> by preferencesDataStore(name = "smart_pos_prefs")
 
@@ -22,7 +23,9 @@ data class UserPrefsState(
     val activeEmployeeId: String = "",
     val printerAddress: String = "",
     val printerName: String = "",
-    val paperWidthMm: Int = 80
+    val paperWidthMm: Int = 80,
+    val guestUserId: String = "",
+    val guestDisplayName: String = ""
 )
 
 class AppPreferences(private val context: Context) {
@@ -36,6 +39,8 @@ class AppPreferences(private val context: Context) {
         val PRINTER_ADDRESS = stringPreferencesKey("printer_address")
         val PRINTER_NAME = stringPreferencesKey("printer_name")
         val PAPER_WIDTH_MM = intPreferencesKey("paper_width_mm")
+        val GUEST_USER_ID = stringPreferencesKey("guest_user_id")
+        val GUEST_DISPLAY_NAME = stringPreferencesKey("guest_display_name")
     }
 
     val prefsFlow: Flow<UserPrefsState> = context.posDataStore.data.map { prefs ->
@@ -47,7 +52,9 @@ class AppPreferences(private val context: Context) {
             activeEmployeeId = prefs[Keys.ACTIVE_EMPLOYEE_ID] ?: "",
             printerAddress = prefs[Keys.PRINTER_ADDRESS] ?: "",
             printerName = prefs[Keys.PRINTER_NAME] ?: "",
-            paperWidthMm = prefs[Keys.PAPER_WIDTH_MM] ?: 80
+            paperWidthMm = prefs[Keys.PAPER_WIDTH_MM] ?: 80,
+            guestUserId = prefs[Keys.GUEST_USER_ID] ?: "",
+            guestDisplayName = prefs[Keys.GUEST_DISPLAY_NAME] ?: ""
         )
     }
 
@@ -57,6 +64,23 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.posDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun startGuestSession(isArabic: Boolean) {
+        val shortCode = (1000..9999).random()
+        val guestId = "guest_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val guestName = if (isArabic) "زائر #$shortCode" else "Guest #$shortCode"
+        context.posDataStore.edit {
+            it[Keys.GUEST_USER_ID] = guestId
+            it[Keys.GUEST_DISPLAY_NAME] = guestName
+        }
+    }
+
+    suspend fun clearGuestSession() {
+        context.posDataStore.edit {
+            it.remove(Keys.GUEST_USER_ID)
+            it.remove(Keys.GUEST_DISPLAY_NAME)
+        }
     }
 
     suspend fun setActiveContext(businessId: String, branchId: String, employeeId: String) {
