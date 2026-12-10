@@ -40,6 +40,8 @@ fun InvoicesScreen(
     var search by remember { mutableStateOf("") }
     var filterType by remember { mutableStateOf<InvoiceType?>(null) }
     var selectedInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
+    var purchaseItemsForSelected by remember { mutableStateOf<List<PurchaseItemEntity>>(emptyList()) }
+    var confirmActionSale by remember { mutableStateOf<Pair<SaleEntity, Boolean>?>(null) } // true=delete, false=return
 
     val filtered = remember(state.invoices, search, filterType) {
         state.invoices.filter { inv ->
@@ -133,6 +135,12 @@ fun InvoicesScreen(
     selectedInvoice?.let { inv ->
         val business = state.activeBusiness
         val linkedSale = state.sales.firstOrNull { it.id == inv.referenceId }
+        val linkedPurchase = state.purchases.firstOrNull { it.id == inv.referenceId }
+        LaunchedEffect(inv.id, linkedPurchase?.id) {
+            purchaseItemsForSelected = if (linkedPurchase != null) {
+                viewModel.loadPurchaseItems(linkedPurchase.id)
+            } else emptyList()
+        }
         val items = state.saleItems.filter { it.saleId == inv.referenceId }
 
         AlertDialog(
@@ -163,7 +171,11 @@ fun InvoicesScreen(
 
                             OutlinedButton(
                                 onClick = {
-                                    val pdf = InvoicePdfGenerator.generateInvoicePdf(context, business, inv, linkedSale, items, PdfPaperFormat.A4)
+                                    val pdf = if (linkedPurchase != null) {
+                                        InvoicePdfGenerator.generatePurchaseBillPdf(context, business, linkedPurchase, purchaseItemsForSelected)
+                                    } else {
+                                        InvoicePdfGenerator.generateInvoicePdf(context, business, inv, linkedSale, items, PdfPaperFormat.A4)
+                                    }
                                     BluetoothPrinterManager.printPdfViaSystemPrintManager(context, pdf, inv.invoiceNumber)
                                 },
                                 modifier = Modifier.weight(1f)
@@ -173,8 +185,12 @@ fun InvoicesScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    val fmt = if (state.prefs.paperWidthMm <= 58) PdfPaperFormat.THERMAL_58MM else PdfPaperFormat.THERMAL_80MM
-                                    val pdf = InvoicePdfGenerator.generateInvoicePdf(context, business, inv, linkedSale, items, fmt)
+                                    val pdf = if (linkedPurchase != null) {
+                                        InvoicePdfGenerator.generatePurchaseBillPdf(context, business, linkedPurchase, purchaseItemsForSelected)
+                                    } else {
+                                        val fmt = if (state.prefs.paperWidthMm <= 58) PdfPaperFormat.THERMAL_58MM else PdfPaperFormat.THERMAL_80MM
+                                        InvoicePdfGenerator.generateInvoicePdf(context, business, inv, linkedSale, items, fmt)
+                                    }
                                     InvoicePdfGenerator.sharePdf(
                                         context, pdf,
                                         "فاتورة ${inv.invoiceNumber} من ${business.name} - الإجمالي ${formatEgp(inv.totalAmount)}",
@@ -187,7 +203,7 @@ fun InvoicesScreen(
                             if (linkedSale != null && linkedSale.status != SaleStatus.RETURNED.name && state.hasPermission(PermissionKey.PROCESS_RETURN)) {
                                 OutlinedButton(
                                     onClick = {
-                                        viewModel.processReturn(linkedSale)
+                                        confirmActionSale = linkedSale to false
                                         selectedInvoice = null
                                     },
                                     modifier = Modifier.weight(1f)
@@ -198,7 +214,7 @@ fun InvoicesScreen(
                         if (linkedSale != null && state.hasPermission(PermissionKey.DELETE_INVOICE)) {
                             TextButton(
                                 onClick = {
-                                    viewModel.deleteSale(linkedSale)
+                                    confirmActionSale = linkedSale to true
                                     selectedInvoice = null
                                 },
                                 colors = ButtonDefaults.textButtonColors(contentColor = DangerRed)
@@ -212,6 +228,45 @@ fun InvoicesScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { selectedInvoice = null }) { Text(strings.cancel) } }
+        )
+    }
+
+    confirmActionSale?.let { (sale, isDelete) ->
+        AlertDialog(
+            onDismissRequest = { confirmActionSale = null },
+            icon = {
+                Icon(
+                    if (isDelete) Icons.Default.DeleteForever else Icons.Default.AssignmentReturn,
+                    contentDescription = null,
+                    tint = DangerRed
+                )
+            },
+            title = {
+                Text(
+                    if (isDelete) strings.delete else strings.returnSaleBtn
+                )
+            },
+            text = {
+                Text(
+                    if (isDelete) {
+                        if (strings.isArabic) "هل تريد حذف الفاتورة ${sale.invoiceNumber} نهائياً؟" else "Delete invoice ${sale.invoiceNumber}?"
+                    } else {
+                        if (strings.isArabic) "هل تريد تسجيل مرتجع كامل للفاتورة ${sale.invoiceNumber} وإرجاع الأصناف للمخزون؟" else "Return all items from invoice ${sale.invoiceNumber} to stock?"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (isDelete) viewModel.deleteSale(sale) else viewModel.processReturn(sale)
+                        confirmActionSale = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) { Text(strings.confirm) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmActionSale = null }) { Text(strings.cancel) }
+            }
         )
     }
 }

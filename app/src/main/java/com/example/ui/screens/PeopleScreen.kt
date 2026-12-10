@@ -35,7 +35,8 @@ import com.example.ui.theme.ProfitGreen
 fun PeopleScreen(
     state: SmartPosUiState,
     viewModel: MainPosViewModel,
-    initialTab: Int = 0
+    initialTab: Int = 0,
+    onOpenPurchaseForSupplier: (supplierId: String, isReturn: Boolean) -> Unit = { _, _ -> }
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -51,7 +52,6 @@ fun PeopleScreen(
     var showSupplierDialog by remember { mutableStateOf<SupplierEntity?>(null) }
     var createNewSupplier by remember { mutableStateOf(false) }
     var paySupplierTarget by remember { mutableStateOf<SupplierEntity?>(null) }
-    var purchaseSupplierTarget by remember { mutableStateOf<Pair<SupplierEntity, Boolean>?>(null) } // Boolean = isReturn
 
     Scaffold(
         floatingActionButton = {
@@ -204,10 +204,10 @@ fun PeopleScreen(
                                         }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Button(onClick = { purchaseSupplierTarget = sup to false }) {
+                                        Button(onClick = { onOpenPurchaseForSupplier(sup.id, false) }) {
                                             Text(if (strings.isArabic) "فاتورة شراء" else "Purchase")
                                         }
-                                        OutlinedButton(onClick = { purchaseSupplierTarget = sup to true }) {
+                                        OutlinedButton(onClick = { onOpenPurchaseForSupplier(sup.id, true) }) {
                                             Text(if (strings.isArabic) "مرتجع" else "Return")
                                         }
                                         if (sup.balanceDue > 0) {
@@ -373,70 +373,6 @@ fun PeopleScreen(
                 }) { Text(strings.save) }
             },
             dismissButton = { TextButton(onClick = { paySupplierTarget = null }) { Text(strings.cancel) } }
-        )
-    }
-
-    // Supplier Purchase / Purchase Return Invoice Dialog
-    purchaseSupplierTarget?.let { (sup, isReturn) ->
-        var selectedProd by remember { mutableStateOf(state.products.firstOrNull()) }
-        var qtyText by remember { mutableStateOf("10") }
-        var costText by remember { mutableStateOf(selectedProd?.purchasePrice?.toString() ?: "0") }
-        var paidText by remember { mutableStateOf("0") }
-        var notes by remember { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { purchaseSupplierTarget = null },
-            title = { Text(if (isReturn) "مرتجع مشتريات — ${sup.name}" else "فاتورة شراء — ${sup.name}") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (state.products.isEmpty()) {
-                        Text("يرجى إضافة منتج أولاً من المخزون لتسجيل فاتورة شراء عليه")
-                    } else {
-                        Text("اختر المنتج:", fontWeight = FontWeight.SemiBold)
-                        state.products.take(8).forEach { prod ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = selectedProd?.id == prod.id,
-                                    onClick = {
-                                        selectedProd = prod
-                                        costText = prod.purchasePrice.toString()
-                                    }
-                                )
-                                Text("${prod.name} (المتاح ${prod.stockQty.toInt()})")
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("الكمية") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = costText, onValueChange = { costText = it }, label = { Text("سعر التكلفة") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                        }
-                        OutlinedTextField(value = paidText, onValueChange = { paidText = it }, label = { Text("المبلغ المدفوع نقداً") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                        OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات") })
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = selectedProd != null,
-                    onClick = {
-                        val prod = selectedProd ?: return@Button
-                        val qty = qtyText.toDoubleOrNull() ?: 1.0
-                        val cost = costText.toDoubleOrNull() ?: prod.purchasePrice
-                        val paid = paidText.toDoubleOrNull() ?: 0.0
-                        viewModel.commitPurchase(
-                            sup,
-                            listOf(PurchaseLineInput(prod, null, qty, cost)),
-                            paid,
-                            isReturn,
-                            notes
-                        )
-                        purchaseSupplierTarget = null
-                    }
-                ) { Text(strings.confirm) }
-            },
-            dismissButton = { TextButton(onClick = { purchaseSupplierTarget = null }) { Text(strings.cancel) } }
         )
     }
 }

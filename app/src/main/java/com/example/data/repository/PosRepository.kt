@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import androidx.room.withTransaction
+import com.example.core.i18n.formatQty
 import com.example.data.local.*
 import com.example.data.repository.PosSyncCoordinator.Companion.newId
 import com.example.data.repository.PosSyncCoordinator.Companion.outboxRecord
@@ -247,6 +248,15 @@ class PosRepository(
         db.withTransaction {
             val prev = dao.getProduct(finalProduct.id)
             dao.upsertProduct(finalProduct)
+
+            val existingVariants = dao.getVariantsForProduct(finalProduct.id)
+            val incomingVariantIds = variants.map { it.id }.toSet()
+            existingVariants
+                .filter { it.id !in incomingVariantIds }
+                .forEach { removed ->
+                    dao.deleteVariant(removed.id)
+                }
+
             variants.forEach { v ->
                 val cleanVar = v.copy(
                     productId = finalProduct.id,
@@ -408,7 +418,7 @@ class PosRepository(
         val remainingAmount = (totalAmount - effectivePaid).coerceAtLeast(0.0)
         val itemsSummary = lines.joinToString("، ") {
             val vLabel = it.variant?.displayLabel?.let { lbl -> " ($lbl)" } ?: ""
-            "${it.product.name}$vLabel × ${it.quantity.toInt()}"
+            "${it.product.name}$vLabel × ${formatQty(it.quantity)}"
         }
 
         val sale = SaleEntity(
@@ -475,7 +485,24 @@ class PosRepository(
                     if (line.variant != null) {
                         val currentVar = dao.getVariant(line.variant.id) ?: line.variant
                         val newVarQty = max(0.0, currentVar.stockQty - line.quantity)
-                        dao.upsertVariant(currentVar.copy(stockQty = newVarQty, updatedAt = now))
+                        val updatedVar = currentVar.copy(stockQty = newVarQty, updatedAt = now)
+                        dao.upsertVariant(updatedVar)
+                        dao.upsertOutbox(
+                            outboxRecord(
+                                business.id, "product_variants", "PRODUCT_VARIANT", updatedVar.id,
+                                mapOf(
+                                    "productId" to updatedVar.productId,
+                                    "size" to updatedVar.size,
+                                    "color" to updatedVar.color,
+                                    "model" to updatedVar.model,
+                                    "sku" to updatedVar.sku,
+                                    "barcode" to updatedVar.barcode,
+                                    "purchasePrice" to updatedVar.purchasePrice,
+                                    "sellingPrice" to updatedVar.sellingPrice,
+                                    "stockQty" to updatedVar.stockQty
+                                )
+                            )
+                        )
                     }
                     val updatedProd = currentProd.copy(stockQty = newStock, updatedAt = now)
                     dao.upsertProduct(updatedProd)
@@ -676,28 +703,57 @@ class PosRepository(
                 if (prod != null) {
                     val prev = prod.stockQty
                     val next = prev + item.quantity
-                    dao.upsertProduct(prod.copy(stockQty = next, updatedAt = now))
+                    val updatedProd = prod.copy(stockQty = next, updatedAt = now)
+                    dao.upsertProduct(updatedProd)
+                    dao.upsertOutbox(
+                        outboxRecord(
+                            sale.businessId, "products", "PRODUCT", updatedProd.id,
+                            mapOf("branchId" to updatedProd.branchId, "name" to updatedProd.name, "stockQty" to updatedProd.stockQty)
+                        )
+                    )
                     if (item.variantId.isNotBlank()) {
                         dao.getVariant(item.variantId)?.let { v ->
-                            dao.upsertVariant(v.copy(stockQty = v.stockQty + item.quantity, updatedAt = now))
+                            val updatedVar = v.copy(stockQty = v.stockQty + item.quantity, updatedAt = now)
+                            dao.upsertVariant(updatedVar)
+                            dao.upsertOutbox(
+                                outboxRecord(
+                                    sale.businessId, "product_variants", "PRODUCT_VARIANT", updatedVar.id,
+                                    mapOf(
+                                        "productId" to updatedVar.productId,
+                                        "size" to updatedVar.size,
+                                        "color" to updatedVar.color,
+                                        "model" to updatedVar.model,
+                                        "sku" to updatedVar.sku,
+                                        "barcode" to updatedVar.barcode,
+                                        "purchasePrice" to updatedVar.purchasePrice,
+                                        "sellingPrice" to updatedVar.sellingPrice,
+                                        "stockQty" to updatedVar.stockQty
+                                    )
+                                )
+                            )
                         }
                     }
-                    dao.upsertStockMovement(
-                        StockMovementEntity(
-                            id = newId("mov"),
-                            businessId = sale.businessId,
-                            branchId = sale.branchId,
-                            warehouseId = sale.warehouseId,
-                            productId = prod.id,
-                            variantId = item.variantId,
-                            productName = prod.name,
-                            movementType = StockMovementType.RETURN_IN.name,
-                            quantityDelta = item.quantity,
-                            previousQty = prev,
-                            newQty = next,
-                            referenceId = sale.id,
-                            employeeName = employeeName,
-                            reason = "مرتجع فاتورة ${sale.invoiceNumber}"
+                    val mov = StockMovementEntity(
+                        id = newId("mov"),
+                        businessId = sale.businessId,
+                        branchId = sale.branchId,
+                        warehouseId = sale.warehouseId,
+                        productId = prod.id,
+                        variantId = item.variantId,
+                        productName = prod.name,
+                        movementType = StockMovementType.RETURN_IN.name,
+                        quantityDelta = item.quantity,
+                        previousQty = prev,
+                        newQty = next,
+                        referenceId = sale.id,
+                        employeeName = employeeName,
+                        reason = "مرتجع فاتورة ${sale.invoiceNumber}"
+                    )
+                    dao.upsertStockMovement(mov)
+                    dao.upsertOutbox(
+                        outboxRecord(
+                            sale.businessId, "stock_movements", "STOCK_MOVEMENT", mov.id,
+                            mapOf("branchId" to sale.branchId, "productId" to mov.productId, "title" to mov.productName, "quantity" to mov.quantityDelta)
                         )
                     )
                 }
@@ -705,12 +761,17 @@ class PosRepository(
 
             if (sale.customerId.isNotBlank()) {
                 dao.getCustomer(sale.customerId)?.let { cust ->
-                    dao.upsertCustomer(
-                        cust.copy(
-                            totalPurchases = max(0.0, cust.totalPurchases - sale.totalAmount),
-                            paidAmount = max(0.0, cust.paidAmount - sale.paidAmount),
-                            balanceDue = max(0.0, cust.balanceDue - sale.remainingAmount),
-                            updatedAt = now
+                    val updatedCust = cust.copy(
+                        totalPurchases = max(0.0, cust.totalPurchases - sale.totalAmount),
+                        paidAmount = max(0.0, cust.paidAmount - sale.paidAmount),
+                        balanceDue = max(0.0, cust.balanceDue - sale.remainingAmount),
+                        updatedAt = now
+                    )
+                    dao.upsertCustomer(updatedCust)
+                    dao.upsertOutbox(
+                        outboxRecord(
+                            sale.businessId, "customers", "CUSTOMER", updatedCust.id,
+                            mapOf("name" to updatedCust.name, "paidAmount" to updatedCust.paidAmount, "balanceDue" to updatedCust.balanceDue)
                         )
                     )
                 }
@@ -816,7 +877,10 @@ class PosRepository(
         val total = lines.sumOf { it.unitCost * it.quantity }
         val cleanPaid = paidAmount.coerceIn(0.0, total)
         val remaining = (total - cleanPaid).coerceAtLeast(0.0)
-        val summary = lines.joinToString("، ") { "${it.product.name} × ${it.quantity.toInt()}" }
+        val summary = lines.joinToString("، ") {
+            val vLabel = it.variant?.displayLabel?.let { lbl -> " ($lbl)" } ?: ""
+            "${it.product.name}$vLabel × ${formatQty(it.quantity)}"
+        }
 
         val purchase = PurchaseEntity(
             id = purchaseId,
@@ -861,31 +925,71 @@ class PosRepository(
                 val next = max(0.0, prev + delta)
                 val updatedProd = freshProd.copy(
                     stockQty = next,
-                    purchasePrice = if (!isReturn) line.unitCost else freshProd.purchasePrice,
+                    purchasePrice = if (!isReturn && line.unitCost > 0.0) line.unitCost else freshProd.purchasePrice,
                     updatedAt = now
                 )
                 dao.upsertProduct(updatedProd)
+                dao.upsertOutbox(
+                    outboxRecord(
+                        businessId, "products", "PRODUCT", updatedProd.id,
+                        mapOf(
+                            "branchId" to updatedProd.branchId,
+                            "name" to updatedProd.name,
+                            "purchasePrice" to updatedProd.purchasePrice,
+                            "stockQty" to updatedProd.stockQty
+                        )
+                    )
+                )
                 if (line.variant != null) {
                     dao.getVariant(line.variant.id)?.let { v ->
-                        dao.upsertVariant(v.copy(stockQty = max(0.0, v.stockQty + delta), updatedAt = now))
+                        val updatedVar = v.copy(
+                            stockQty = max(0.0, v.stockQty + delta),
+                            purchasePrice = if (!isReturn && line.unitCost > 0.0) line.unitCost else v.purchasePrice,
+                            updatedAt = now
+                        )
+                        dao.upsertVariant(updatedVar)
+                        dao.upsertOutbox(
+                            outboxRecord(
+                                businessId, "product_variants", "PRODUCT_VARIANT", updatedVar.id,
+                                mapOf(
+                                    "productId" to updatedVar.productId,
+                                    "size" to updatedVar.size,
+                                    "color" to updatedVar.color,
+                                    "model" to updatedVar.model,
+                                    "sku" to updatedVar.sku,
+                                    "barcode" to updatedVar.barcode,
+                                    "purchasePrice" to updatedVar.purchasePrice,
+                                    "sellingPrice" to updatedVar.sellingPrice,
+                                    "stockQty" to updatedVar.stockQty
+                                )
+                            )
+                        )
                     }
                 }
-                dao.upsertStockMovement(
-                    StockMovementEntity(
-                        id = newId("mov"),
-                        businessId = businessId,
-                        branchId = branchId,
-                        warehouseId = warehouseId,
-                        productId = freshProd.id,
-                        variantId = line.variant?.id ?: "",
-                        productName = freshProd.name,
-                        movementType = if (isReturn) StockMovementType.PURCHASE_RETURN_OUT.name else StockMovementType.PURCHASE_IN.name,
-                        quantityDelta = delta,
-                        previousQty = prev,
-                        newQty = next,
-                        referenceId = purchaseId,
-                        employeeName = employeeName,
-                        reason = if (isReturn) "مرتجع مشتريات $invoiceNo" else "توريد مشتريات $invoiceNo"
+                if (isReturn && next <= updatedProd.minStock) {
+                    createStockAlert(updatedProd)
+                }
+                val mov = StockMovementEntity(
+                    id = newId("mov"),
+                    businessId = businessId,
+                    branchId = branchId,
+                    warehouseId = warehouseId,
+                    productId = freshProd.id,
+                    variantId = line.variant?.id ?: "",
+                    productName = freshProd.name,
+                    movementType = if (isReturn) StockMovementType.PURCHASE_RETURN_OUT.name else StockMovementType.PURCHASE_IN.name,
+                    quantityDelta = delta,
+                    previousQty = prev,
+                    newQty = next,
+                    referenceId = purchaseId,
+                    employeeName = employeeName,
+                    reason = if (isReturn) "مرتجع مشتريات $invoiceNo" else "توريد مشتريات $invoiceNo"
+                )
+                dao.upsertStockMovement(mov)
+                dao.upsertOutbox(
+                    outboxRecord(
+                        businessId, "stock_movements", "STOCK_MOVEMENT", mov.id,
+                        mapOf("branchId" to branchId, "productId" to mov.productId, "title" to mov.productName, "quantity" to mov.quantityDelta)
                     )
                 )
             }
@@ -894,6 +998,7 @@ class PosRepository(
             val updatedSup = if (isReturn) {
                 freshSup.copy(
                     totalPurchases = max(0.0, freshSup.totalPurchases - total),
+                    paidAmount = max(0.0, freshSup.paidAmount - cleanPaid),
                     balanceDue = max(0.0, freshSup.balanceDue - remaining),
                     updatedAt = now
                 )
@@ -926,30 +1031,40 @@ class PosRepository(
             )
 
             if (cleanPaid > 0.0) {
-                dao.upsertPayment(
-                    PaymentEntity(
-                        id = newId("pay"),
-                        businessId = businessId,
-                        branchId = branchId,
-                        partyType = "SUPPLIER",
-                        partyId = supplier.id,
-                        partyName = supplier.name,
-                        referenceId = purchaseId,
-                        amount = cleanPaid,
-                        paymentMethod = PaymentMethod.CASH.name,
-                        employeeName = employeeName,
-                        notes = "سداد فاتورة شراء $invoiceNo"
+                val pay = PaymentEntity(
+                    id = newId("pay"),
+                    businessId = businessId,
+                    branchId = branchId,
+                    partyType = "SUPPLIER",
+                    partyId = supplier.id,
+                    partyName = supplier.name,
+                    referenceId = purchaseId,
+                    amount = cleanPaid,
+                    paymentMethod = PaymentMethod.CASH.name,
+                    employeeName = employeeName,
+                    notes = if (isReturn) "استرداد نقدي لمرتجع مشتريات $invoiceNo" else "سداد فاتورة شراء $invoiceNo"
+                )
+                dao.upsertPayment(pay)
+                dao.upsertOutbox(
+                    outboxRecord(
+                        businessId, "payments", "PAYMENT", pay.id,
+                        mapOf("branchId" to branchId, "title" to pay.partyName, "amount" to pay.amount)
                     )
                 )
-                if (!isReturn) {
-                    dao.getOpenCashRegister(businessId, branchId)?.let { reg ->
-                        dao.upsertCashRegister(
+                dao.getOpenCashRegister(businessId, branchId)?.let { reg ->
+                    dao.upsertCashRegister(
+                        if (isReturn) {
+                            reg.copy(
+                                cashCollectionsTotal = reg.cashCollectionsTotal + cleanPaid,
+                                expectedClosingCash = reg.expectedClosingCash + cleanPaid
+                            )
+                        } else {
                             reg.copy(
                                 cashExpensesTotal = reg.cashExpensesTotal + cleanPaid,
                                 expectedClosingCash = reg.expectedClosingCash - cleanPaid
                             )
-                        )
-                    }
+                        }
+                    )
                 }
             }
 
@@ -958,16 +1073,43 @@ class PosRepository(
                     id = newId("not"),
                     businessId = businessId,
                     branchId = branchId,
-                    type = NotificationType.PURCHASE_RECORDED.name,
-                    title = "فاتورة شراء $invoiceNo",
+                    type = if (isReturn) NotificationType.RETURN_RECORDED.name else NotificationType.PURCHASE_RECORDED.name,
+                    title = if (isReturn) "مرتجع مشتريات $invoiceNo" else "فاتورة شراء $invoiceNo",
                     message = "المورد: ${supplier.name} — الإجمالي: ${String.format(Locale.US, "%.2f", total)} ج.م",
                     referenceId = purchaseId
                 )
             )
+            val audit = AuditLogEntity(
+                id = newId("aud"),
+                businessId = businessId,
+                branchId = branchId,
+                employeeName = employeeName,
+                action = if (isReturn) "PURCHASE_RETURN" else "CREATE_PURCHASE",
+                entityType = "PURCHASE",
+                entityId = purchaseId,
+                details = "$invoiceNo — ${supplier.name} (${String.format(Locale.US, "%.2f", total)} ج.م)"
+            )
+            dao.upsertAuditLog(audit)
             dao.upsertOutbox(
                 outboxRecord(
                     businessId, "purchases", "PURCHASE", purchaseId,
-                    mapOf("branchId" to branchId, "title" to invoiceNo, "amount" to total, "supplierName" to supplier.name)
+                    mapOf(
+                        "branchId" to branchId,
+                        "warehouseId" to warehouseId,
+                        "invoiceNumber" to invoiceNo,
+                        "supplierId" to supplier.id,
+                        "supplierName" to supplier.name,
+                        "employeeName" to employeeName,
+                        "totalAmount" to total,
+                        "paidAmount" to cleanPaid,
+                        "remainingAmount" to remaining,
+                        "isReturn" to isReturn,
+                        "notes" to notes,
+                        "itemsSummary" to summary,
+                        "createdAt" to now,
+                        "title" to invoiceNo,
+                        "amount" to total
+                    )
                 )
             )
             dao.upsertOutbox(
@@ -1119,6 +1261,18 @@ class PosRepository(
                     )
                 }
             }
+            dao.upsertAuditLog(
+                AuditLogEntity(
+                    id = newId("aud"),
+                    businessId = businessId,
+                    branchId = branchId,
+                    employeeName = employeeName,
+                    action = "SUPPLIER_PAYMENT",
+                    entityType = "SUPPLIER",
+                    entityId = updated.id,
+                    details = "سداد $cleanAmt ج.م للمورد ${updated.name}"
+                )
+            )
             dao.upsertOutbox(
                 outboxRecord(
                     businessId, "suppliers", "SUPPLIER", updated.id,
@@ -1140,13 +1294,15 @@ class PosRepository(
         employeeName: String,
         notes: String
     ) {
+        val cleanAmt = amount.coerceAtLeast(0.0)
+        if (cleanAmt <= 0.0 || title.isBlank()) return
         val expense = ExpenseEntity(
             id = newId("exp"),
             businessId = businessId,
             branchId = branchId,
             category = category.name,
             title = title.trim(),
-            amount = amount,
+            amount = cleanAmt,
             paymentMethod = method.name,
             employeeName = employeeName,
             notes = notes
@@ -1157,8 +1313,8 @@ class PosRepository(
                 dao.getOpenCashRegister(businessId, branchId)?.let { reg ->
                     dao.upsertCashRegister(
                         reg.copy(
-                            cashExpensesTotal = reg.cashExpensesTotal + amount,
-                            expectedClosingCash = reg.expectedClosingCash - amount
+                            cashExpensesTotal = reg.cashExpensesTotal + cleanAmt,
+                            expectedClosingCash = reg.expectedClosingCash - cleanAmt
                         )
                     )
                 }
@@ -1209,28 +1365,26 @@ class PosRepository(
 
             val updated = fresh.copy(
                 stockQty = nextQty,
-                warehouseId = if (movementType == StockMovementType.TRANSFER_OUT && targetWarehouse != null) fresh.warehouseId else fresh.warehouseId,
                 updatedAt = now
             )
             dao.upsertProduct(updated)
 
-            dao.upsertStockMovement(
-                StockMovementEntity(
-                    id = newId("mov"),
-                    businessId = fresh.businessId,
-                    branchId = fresh.branchId,
-                    warehouseId = fresh.warehouseId,
-                    targetWarehouseId = targetWarehouse?.id ?: "",
-                    productId = fresh.id,
-                    productName = fresh.name,
-                    movementType = movementType.name,
-                    quantityDelta = delta,
-                    previousQty = prevQty,
-                    newQty = nextQty,
-                    employeeName = employeeName,
-                    reason = reason.ifBlank { movementType.arLabel }
-                )
+            val mov = StockMovementEntity(
+                id = newId("mov"),
+                businessId = fresh.businessId,
+                branchId = fresh.branchId,
+                warehouseId = fresh.warehouseId,
+                targetWarehouseId = targetWarehouse?.id ?: "",
+                productId = fresh.id,
+                productName = fresh.name,
+                movementType = movementType.name,
+                quantityDelta = delta,
+                previousQty = prevQty,
+                newQty = nextQty,
+                employeeName = employeeName,
+                reason = reason.ifBlank { movementType.arLabel }
             )
+            dao.upsertStockMovement(mov)
 
             if (movementType == StockMovementType.TRANSFER_OUT && targetWarehouse != null) {
                 dao.upsertNotification(
@@ -1240,7 +1394,7 @@ class PosRepository(
                         branchId = targetWarehouse.branchId,
                         type = NotificationType.BRANCH_ACTIVITY.name,
                         title = "نقل مخزون: ${fresh.name}",
-                        message = "تم نقل ${kotlin.math.abs(delta).toInt()} إلى ${targetWarehouse.name}"
+                        message = "تم نقل ${formatQty(kotlin.math.abs(delta))} إلى ${targetWarehouse.name}"
                     )
                 )
             }
@@ -1253,6 +1407,12 @@ class PosRepository(
                 outboxRecord(
                     fresh.businessId, "products", "PRODUCT", updated.id,
                     mapOf("branchId" to updated.branchId, "name" to updated.name, "stockQty" to updated.stockQty)
+                )
+            )
+            dao.upsertOutbox(
+                outboxRecord(
+                    fresh.businessId, "stock_movements", "STOCK_MOVEMENT", mov.id,
+                    mapOf("branchId" to mov.branchId, "productId" to mov.productId, "title" to mov.productName, "quantity" to mov.quantityDelta)
                 )
             )
         }
@@ -1445,20 +1605,24 @@ class PosRepository(
                 branchId = product.branchId,
                 type = if (outOfStock) NotificationType.OUT_OF_STOCK.name else NotificationType.LOW_STOCK.name,
                 title = if (outOfStock) "نفاد مخزون: ${product.name}" else "تنبيه انخفاض مخزون: ${product.name}",
-                message = "الكمية الحالية ${product.stockQty.toInt()} (الحد الأدنى ${product.minStock.toInt()})",
+                message = "الكمية الحالية ${formatQty(product.stockQty)} (الحد الأدنى ${formatQty(product.minStock)})",
                 referenceId = product.id
             )
         )
     }
 
-    fun generateEan13(): String {
-        val base = "622" + (100000000..999999999).random().toString()
-        var sum = 0
-        for (i in base.indices) {
-            val digit = base[i] - '0'
-            sum += if (i % 2 == 0) digit else digit * 3
+    fun generateEan13(): String = Companion.generateEan13()
+
+    companion object {
+        fun generateEan13(): String {
+            val base = "622" + (100000000..999999999).random().toString()
+            var sum = 0
+            for (i in base.indices) {
+                val digit = base[i] - '0'
+                sum += if (i % 2 == 0) digit else digit * 3
+            }
+            val check = (10 - (sum % 10)) % 10
+            return base + check.toString()
         }
-        val check = (10 - (sum % 10)) % 10
-        return base + check.toString()
     }
 }

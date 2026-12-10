@@ -15,6 +15,7 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import com.example.core.i18n.formatDateTime
 import com.example.core.i18n.formatEgp
+import com.example.core.i18n.formatQty
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceEntity
 import com.example.data.local.SaleItemEntity
@@ -77,7 +78,7 @@ object BluetoothPrinterManager {
                 sb.appendLine("Customer: ${invoice.partyName}")
                 sb.appendLine(divider)
                 items.forEach { item ->
-                    sb.appendLine("${item.productName} x${item.quantity.toInt()} = ${formatEgp(item.lineTotal, false)}")
+                    sb.appendLine("${item.productName} x${formatQty(item.quantity)} = ${formatEgp(item.lineTotal, false)}")
                 }
                 if (items.isEmpty() && invoice.itemsSummary.isNotBlank()) {
                     sb.appendLine(invoice.itemsSummary)

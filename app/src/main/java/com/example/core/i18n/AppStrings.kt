@@ -374,7 +374,9 @@ fun formatEgp(amount: Double, isArabic: Boolean = true): String {
 }
 
 fun formatQty(qty: Double): String {
-    return if (qty % 1.0 == 0.0) qty.toInt().toString() else String.format(Locale.US, "%.2f", qty)
+    if (qty % 1.0 == 0.0) return qty.toInt().toString()
+    val s = String.format(Locale.US, "%.2f", qty).trimEnd('0').trimEnd('.')
+    return if (s == "-0" || s.isBlank()) "0" else s
 }
 
 fun formatDateTime(epochMillis: Long, isArabic: Boolean = true): String {

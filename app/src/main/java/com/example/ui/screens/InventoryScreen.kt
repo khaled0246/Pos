@@ -31,7 +31,9 @@ import coil.compose.AsyncImage
 import com.example.core.i18n.LocalStrings
 import com.example.core.i18n.formatDateTime
 import com.example.core.i18n.formatEgp
+import com.example.core.i18n.formatQty
 import com.example.data.local.*
+import com.example.data.repository.PosRepository
 import com.example.data.repository.PosSyncCoordinator.Companion.newId
 import com.example.printing.BarcodeGenerator
 import com.example.printing.BluetoothPrinterManager
@@ -66,7 +68,9 @@ fun InventoryScreen(
     var showAddProductSheet by remember { mutableStateOf(false) }
     var stockActionProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var printLabelProduct by remember { mutableStateOf<ProductEntity?>(null) }
+    var confirmDeleteProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var showSearchScanner by remember { mutableStateOf(false) }
 
     val filteredProducts = remember(state.products, query, onlyLowStock) {
         state.products.filter { p ->
@@ -118,7 +122,12 @@ fun InventoryScreen(
                 SearchFieldBar(
                     query = query,
                     onQueryChange = { query = it },
-                    placeholder = strings.searchProductHint
+                    placeholder = strings.searchProductHint,
+                    trailingContent = {
+                        IconButton(onClick = { showSearchScanner = true }) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode)
+                        }
+                    }
                 )
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -208,7 +217,7 @@ fun InventoryScreen(
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                             Text(
-                                                text = "${prod.stockQty.toInt()} ${prod.unit}",
+                                                text = "${formatQty(prod.stockQty)} ${prod.unit}",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (prod.stockQty <= prod.minStock) DangerRed else ProfitGreen
@@ -239,7 +248,7 @@ fun InventoryScreen(
                                             }) {
                                                 Icon(Icons.Default.Edit, contentDescription = strings.editProduct)
                                             }
-                                            IconButton(onClick = { viewModel.deleteProduct(prod) }) {
+                                            IconButton(onClick = { confirmDeleteProduct = prod }) {
                                                 Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
@@ -283,13 +292,13 @@ fun InventoryScreen(
                                     Column(horizontalAlignment = Alignment.End) {
                                         val sign = if (mov.quantityDelta >= 0) "+" else ""
                                         Text(
-                                            text = "$sign${mov.quantityDelta.toInt()}",
+                                            text = "$sign${formatQty(mov.quantityDelta)}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = if (mov.quantityDelta >= 0) ProfitGreen else DangerRed
                                         )
                                         Text(
-                                            text = "${mov.previousQty.toInt()} → ${mov.newQty.toInt()}",
+                                            text = "${formatQty(mov.previousQty)} → ${formatQty(mov.newQty)}",
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
@@ -393,6 +402,44 @@ fun InventoryScreen(
             }
         )
     }
+
+    confirmDeleteProduct?.let { prod ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteProduct = null },
+            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = DangerRed) },
+            title = { Text(strings.delete) },
+            text = {
+                Text(
+                    if (strings.isArabic)
+                        "هل أنت متأكد من حذف المنتج «${prod.name}» من المخزون؟"
+                    else
+                        "Delete product \"${prod.name}\" from inventory?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteProduct(prod)
+                        confirmDeleteProduct = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteProduct = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showSearchScanner) {
+        BarcodeScannerSheet(
+            onBarcodeScanned = { code ->
+                query = code
+                showSearchScanner = false
+            },
+            onDismiss = { showSearchScanner = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -415,8 +462,8 @@ private fun ProductEditorSheet(
     var purchasePrice by remember { mutableStateOf(existing?.purchasePrice?.toString() ?: "") }
     var sellingPrice by remember { mutableStateOf(existing?.sellingPrice?.toString() ?: "") }
     var wholesalePrice by remember { mutableStateOf(existing?.wholesalePrice?.toString() ?: "") }
-    var stockQty by remember { mutableStateOf(existing?.stockQty?.toInt()?.toString() ?: "0") }
-    var minStock by remember { mutableStateOf(existing?.minStock?.toInt()?.toString() ?: "5") }
+    var stockQty by remember { mutableStateOf(existing?.stockQty?.let { formatQty(it) } ?: "0") }
+    var minStock by remember { mutableStateOf(existing?.minStock?.let { formatQty(it) } ?: "5") }
     var brand by remember { mutableStateOf(existing?.brand ?: "") }
     var unit by remember { mutableStateOf(existing?.unit ?: "قطعة") }
     var selectedCategory by remember { mutableStateOf(existing?.categoryName ?: state.categories.firstOrNull()?.name ?: "") }
@@ -493,11 +540,19 @@ private fun ProductEditorSheet(
                     label = { Text(strings.barcodeLabel) },
                     singleLine = true,
                     trailingIcon = {
-                        IconButton(onClick = { showScanner = true }) {
-                            Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode)
+                        Row {
+                            IconButton(onClick = {
+                                if (barcode.isBlank()) barcode = PosRepository.generateEan13()
+                                if (sku.isBlank()) sku = "SKU-${System.currentTimeMillis().toString().takeLast(6)}"
+                            }) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = if (strings.isArabic) "توليد باركود" else "Generate Barcode")
+                            }
+                            IconButton(onClick = { showScanner = true }) {
+                                Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode)
+                            }
                         }
                     },
-                    modifier = Modifier.weight(1.3f)
+                    modifier = Modifier.weight(1.45f)
                 )
             }
 
@@ -623,7 +678,7 @@ private fun ProductEditorSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("${v.displayLabel} — ${v.stockQty.toInt()} قطعة")
+                        Text("${v.displayLabel} — ${formatQty(v.stockQty)} ${unit.ifBlank { "قطعة" }}")
                         IconButton(onClick = { variants = variants.filterNot { it.id == v.id } }) {
                             Icon(Icons.Default.Close, contentDescription = strings.delete)
                         }
@@ -658,6 +713,7 @@ private fun ProductEditorSheet(
                         wholesalePrice = pWhole,
                         stockQty = pQty,
                         minStock = pMin,
+                        hasVariants = variants.isNotEmpty(),
                         createdAt = existing?.createdAt ?: System.currentTimeMillis()
                     )
                     onSave(prod, variants)
@@ -698,13 +754,13 @@ private fun StockActionDialog(
         StockMovementType.TRANSFER_OUT
     )
     var selectedType by remember { mutableStateOf(StockMovementType.STOCKTAKE) }
-    var qtyText by remember { mutableStateOf(product.stockQty.toInt().toString()) }
+    var qtyText by remember { mutableStateOf(formatQty(product.stockQty)) }
     var reason by remember { mutableStateOf("") }
     var targetWh by remember { mutableStateOf(warehouses.firstOrNull { it.id != product.warehouseId } ?: warehouses.firstOrNull()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${product.name} (${product.stockQty.toInt()})") },
+        title = { Text("${product.name} (${formatQty(product.stockQty)})") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalStrings
 import com.example.core.i18n.formatDateTime
 import com.example.core.i18n.formatEgp
+import com.example.core.i18n.formatQty
 import com.example.data.local.*
+import com.example.data.repository.PosSyncCoordinator.Companion.newId
 import com.example.printing.BluetoothPrinterManager
 import com.example.printing.InvoicePdfGenerator
 import com.example.printing.PdfPaperFormat
@@ -128,7 +130,7 @@ fun PosScreen(
                             ) {
                                 Column {
                                     Text(
-                                        text = "${totalCount.toInt()} ${if (strings.isArabic) "صنف في السلة" else "items"}",
+                                        text = "${formatQty(totalCount)} ${if (strings.isArabic) "صنف في السلة" else "items"}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -295,7 +297,7 @@ fun PosScreen(
                                                 shape = MaterialTheme.shapes.extraSmall
                                             ) {
                                                 Text(
-                                                    text = "${if (strings.isArabic) "المتاح" else "Qty"}: ${product.stockQty.toInt()}",
+                                                    text = "${if (strings.isArabic) "المتاح" else "Qty"}: ${formatQty(product.stockQty)}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
@@ -327,7 +329,7 @@ fun PosScreen(
                         viewModel = viewModel,
                         onSaleCompleted = { sale ->
                             scope.launch {
-                                val items = state.saleItems.filter { it.saleId == sale.id }
+                                val items = viewModel.loadSaleItems(sale.id)
                                 completedSaleReceipt = sale to items
                             }
                         }
@@ -350,7 +352,7 @@ fun PosScreen(
                 onSaleCompleted = { sale ->
                     showCartSheet = false
                     scope.launch {
-                        val items = state.saleItems.filter { it.saleId == sale.id }
+                        val items = viewModel.loadSaleItems(sale.id)
                         completedSaleReceipt = sale to items
                     }
                 }
@@ -381,7 +383,7 @@ fun PosScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(variant.displayLabel, fontWeight = FontWeight.SemiBold)
-                                Text("${formatEgp(variant.sellingPrice, strings.isArabic)} (${variant.stockQty.toInt()})")
+                                Text("${formatEgp(variant.sellingPrice, strings.isArabic)} (${formatQty(variant.stockQty)})")
                             }
                         }
                     }
@@ -448,7 +450,7 @@ fun PosScreen(
     }
 
     // Post-Sale Invoice Receipt & Print Dialog
-    completedSaleReceipt?.let { (sale, _) ->
+    completedSaleReceipt?.let { (sale, loadedItems) ->
         val business = state.activeBusiness
         val invoice = state.invoices.firstOrNull { it.referenceId == sale.id }
             ?: InvoiceEntity(
@@ -466,7 +468,7 @@ fun PosScreen(
                 itemsSummary = sale.itemsSummary,
                 createdAt = sale.createdAt
             )
-        val items = state.saleItems.filter { it.saleId == sale.id }
+        val items = loadedItems.ifEmpty { state.saleItems.filter { it.saleId == sale.id } }
 
         AlertDialog(
             onDismissRequest = { completedSaleReceipt = null },
@@ -556,7 +558,9 @@ private fun PosCheckoutContent(
     val canEditPrice = state.hasPermission(PermissionKey.EDIT_PRICES)
     val canDiscount = state.hasPermission(PermissionKey.APPLY_DISCOUNT)
     var editingPriceLine by remember { mutableStateOf<com.example.ui.CartItemUi?>(null) }
+    var editingQtyLine by remember { mutableStateOf<com.example.ui.CartItemUi?>(null) }
     var showCustomerPicker by remember { mutableStateOf(false) }
+    var showQuickAddCustomer by remember { mutableStateOf(false) }
 
     val selectedCustomer = state.customers.firstOrNull { it.id == cart.selectedCustomerId }
     val paidNumeric = cart.paidText.toDoubleOrNull() ?: if (cart.paymentMethod == PaymentMethod.CREDIT) 0.0 else grandTotal
@@ -576,9 +580,26 @@ private fun PosCheckoutContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(strings.cartTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            if (cart.lines.isNotEmpty()) {
-                TextButton(onClick = { viewModel.clearCart() }) {
-                    Text(if (strings.isArabic) "إفراغ" else "Clear")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (canEditPrice) {
+                    FilterChip(
+                        selected = cart.isWholesaleMode,
+                        onClick = { viewModel.toggleWholesaleMode(!cart.isWholesaleMode) },
+                        label = {
+                            Text(
+                                if (cart.isWholesaleMode)
+                                    (if (strings.isArabic) "سعر الجملة" else "Wholesale")
+                                else
+                                    (if (strings.isArabic) "قطاعي" else "Retail"),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    )
+                }
+                if (cart.lines.isNotEmpty()) {
+                    TextButton(onClick = { viewModel.clearCart() }) {
+                        Text(if (strings.isArabic) "إفراغ" else "Clear")
+                    }
                 }
             }
         }
@@ -627,7 +648,12 @@ private fun PosCheckoutContent(
                         IconButton(onClick = { viewModel.updateCartQty(line.key, line.quantity - 1) }) {
                             Icon(Icons.Default.RemoveCircleOutline, contentDescription = "-")
                         }
-                        Text(line.quantity.toInt().toString(), fontWeight = FontWeight.Bold)
+                        TextButton(
+                            onClick = { editingQtyLine = line },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Text(formatQty(line.quantity), fontWeight = FontWeight.Bold)
+                        }
                         IconButton(onClick = { viewModel.updateCartQty(line.key, line.quantity + 1) }) {
                             Icon(Icons.Default.AddCircleOutline, contentDescription = "+")
                         }
@@ -761,12 +787,57 @@ private fun PosCheckoutContent(
         )
     }
 
+    editingQtyLine?.let { line ->
+        var qtyTxt by remember { mutableStateOf(formatQty(line.quantity)) }
+        AlertDialog(
+            onDismissRequest = { editingQtyLine = null },
+            title = { Text(line.product.name) },
+            text = {
+                OutlinedTextField(
+                    value = qtyTxt,
+                    onValueChange = { qtyTxt = it },
+                    label = { Text(if (strings.isArabic) "الكمية (${line.product.unit})" else "Quantity") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    qtyTxt.toDoubleOrNull()?.let { viewModel.updateCartQty(line.key, it) }
+                    editingQtyLine = null
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingQtyLine = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
     if (showCustomerPicker) {
         AlertDialog(
             onDismissRequest = { showCustomerPicker = false },
-            title = { Text(strings.customerLabel) },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.customerLabel)
+                    TextButton(onClick = {
+                        showCustomerPicker = false
+                        showQuickAddCustomer = true
+                    }) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (strings.isArabic) "عميل جديد" else "New")
+                    }
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     OutlinedCard(
                         onClick = {
                             viewModel.updateCartMeta(customerId = "")
@@ -799,6 +870,40 @@ private fun PosCheckoutContent(
             },
             confirmButton = {
                 TextButton(onClick = { showCustomerPicker = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showQuickAddCustomer) {
+        val bizId = state.activeBusiness?.id ?: ""
+        var cName by remember { mutableStateOf("") }
+        var cPhone by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showQuickAddCustomer = false },
+            title = { Text(if (strings.isArabic) "عميل جديد" else "New Customer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = cName, onValueChange = { cName = it }, label = { Text(if (strings.isArabic) "الاسم" else "Name") }, singleLine = true)
+                    OutlinedTextField(value = cPhone, onValueChange = { cPhone = it }, label = { Text(strings.phone) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (cName.isNotBlank() && bizId.isNotBlank()) {
+                        val cust = CustomerEntity(
+                            id = newId("cust"),
+                            businessId = bizId,
+                            name = cName.trim(),
+                            phone = cPhone.trim()
+                        )
+                        viewModel.saveCustomer(cust)
+                        viewModel.updateCartMeta(customerId = cust.id)
+                        showQuickAddCustomer = false
+                    }
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickAddCustomer = false }) { Text(strings.cancel) }
             }
         )
     }

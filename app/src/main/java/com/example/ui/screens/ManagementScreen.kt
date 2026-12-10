@@ -37,6 +37,7 @@ import com.example.ui.theme.SlateTertiary
 
 enum class MoreSubRoute {
     HUB,
+    PURCHASES,
     INVOICES,
     CUSTOMERS,
     SUPPLIERS,
@@ -54,9 +55,12 @@ fun ManagementScreen(
     viewModel: MainPosViewModel,
     activeSubRoute: MoreSubRoute,
     onSubRouteChange: (MoreSubRoute) -> Unit,
+    onNavigateToInventory: () -> Unit = {},
     onSignedOut: () -> Unit
 ) {
     val strings = LocalStrings.current
+    var purchaseSupplierId by remember { mutableStateOf<String?>(null) }
+    var purchaseReturnMode by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activeSubRoute != MoreSubRoute.HUB) {
         onSubRouteChange(MoreSubRoute.HUB)
@@ -65,6 +69,7 @@ fun ManagementScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         if (activeSubRoute != MoreSubRoute.HUB) {
             val title = when (activeSubRoute) {
+                MoreSubRoute.PURCHASES -> strings.purchasesTitle
                 MoreSubRoute.INVOICES -> strings.invoicesTitle
                 MoreSubRoute.CUSTOMERS -> strings.customersTitle
                 MoreSubRoute.SUPPLIERS -> strings.suppliersTitle
@@ -86,10 +91,35 @@ fun ManagementScreen(
         }
 
         when (activeSubRoute) {
-            MoreSubRoute.HUB -> ManagementHub(state, onSubRouteChange)
+            MoreSubRoute.HUB -> ManagementHub(
+                state = state,
+                onSelect = { route ->
+                    if (route == MoreSubRoute.PURCHASES) {
+                        purchaseSupplierId = null
+                        purchaseReturnMode = false
+                    }
+                    onSubRouteChange(route)
+                }
+            )
+            MoreSubRoute.PURCHASES -> PurchasesScreen(
+                state = state,
+                viewModel = viewModel,
+                initialSupplierId = purchaseSupplierId,
+                initialIsReturn = purchaseReturnMode,
+                onNavigateToInventory = onNavigateToInventory
+            )
             MoreSubRoute.INVOICES -> InvoicesScreen(state, viewModel)
             MoreSubRoute.CUSTOMERS -> PeopleScreen(state, viewModel, initialTab = 0)
-            MoreSubRoute.SUPPLIERS -> PeopleScreen(state, viewModel, initialTab = 1)
+            MoreSubRoute.SUPPLIERS -> PeopleScreen(
+                state = state,
+                viewModel = viewModel,
+                initialTab = 1,
+                onOpenPurchaseForSupplier = { supId, isRet ->
+                    purchaseSupplierId = supId
+                    purchaseReturnMode = isRet
+                    onSubRouteChange(MoreSubRoute.PURCHASES)
+                }
+            )
             MoreSubRoute.EMPLOYEES -> EmployeesAndAuditView(state, viewModel)
             MoreSubRoute.BRANCHES -> BranchesPerformanceView(state, viewModel)
             MoreSubRoute.NOTIFICATIONS -> NotificationsCenterView(state, viewModel)
@@ -106,6 +136,7 @@ private fun ManagementHub(
 ) {
     val strings = LocalStrings.current
     val items = listOf(
+        Triple(MoreSubRoute.PURCHASES, Icons.Default.AddShoppingCart, strings.purchasesTitle to "${state.purchases.size}"),
         Triple(MoreSubRoute.INVOICES, Icons.AutoMirrored.Filled.ReceiptLong, strings.invoicesTitle to "${state.invoices.size}"),
         Triple(MoreSubRoute.CUSTOMERS, Icons.Default.People, strings.customersTitle to "${state.customers.size}"),
         Triple(MoreSubRoute.SUPPLIERS, Icons.Default.LocalShipping, strings.suppliersTitle to "${state.suppliers.size}"),

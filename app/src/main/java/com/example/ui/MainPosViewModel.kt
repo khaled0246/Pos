@@ -38,7 +38,8 @@ data class PosCartState(
     val paidText: String = "",
     val invoiceType: InvoiceType = InvoiceType.SIMPLIFIED,
     val notes: String = "",
-    val resumedSaleId: String? = null
+    val resumedSaleId: String? = null,
+    val isWholesaleMode: Boolean = false
 )
 
 data class SmartPosUiState(
@@ -399,7 +400,12 @@ class MainPosViewModel(
     // POS Cart Operations
     fun addToCart(product: ProductEntity, variant: ProductVariantEntity? = null) {
         val key = "${product.id}_${variant?.id ?: "base"}"
-        val unitPrice = variant?.sellingPrice ?: product.sellingPrice
+        val useWholesale = _cart.value.isWholesaleMode
+        val unitPrice = when {
+            variant != null -> variant.sellingPrice
+            useWholesale && product.wholesalePrice > 0.0 -> product.wholesalePrice
+            else -> product.sellingPrice
+        }
         _cart.update { current ->
             val existing = current.lines.firstOrNull { it.key == key }
             val updatedLines = if (existing != null) {
@@ -410,6 +416,28 @@ class MainPosViewModel(
                 current.lines + CartItemUi(key, product, variant, 1.0, unitPrice)
             }
             current.copy(lines = updatedLines)
+        }
+    }
+
+    fun toggleWholesaleMode(enabled: Boolean) {
+        if (!uiState.value.hasPermission(PermissionKey.EDIT_PRICES)) {
+            _snackbar.value = "ليس لديك صلاحية تعديل الأسعار"
+            return
+        }
+        _cart.update { current ->
+            val updatedLines = current.lines.map { line ->
+                if (line.variant == null) {
+                    val newPrice = if (enabled && line.product.wholesalePrice > 0.0) {
+                        line.product.wholesalePrice
+                    } else {
+                        line.product.sellingPrice
+                    }
+                    line.copy(unitPrice = newPrice)
+                } else {
+                    line
+                }
+            }
+            current.copy(isWholesaleMode = enabled, lines = updatedLines)
         }
     }
 
@@ -523,6 +551,9 @@ class MainPosViewModel(
         }
     }
 
+    suspend fun loadSaleItems(saleId: String): List<SaleItemEntity> =
+        repo.getSaleItems(saleId)
+
     fun resumeHeldSale(sale: SaleEntity) {
         val state = uiState.value
         viewModelScope.launch {
@@ -532,10 +563,17 @@ class MainPosViewModel(
                 val variant = state.variants.firstOrNull { it.id == item.variantId }
                 CartItemUi("${prod.id}_${variant?.id ?: "base"}", prod, variant, item.quantity, item.unitPrice)
             }
+            val parsedMethod = PaymentMethod.entries.firstOrNull { it.name == sale.paymentMethod } ?: PaymentMethod.CASH
+            val parsedInvType = InvoiceType.entries.firstOrNull { it.name == sale.invoiceType } ?: InvoiceType.SIMPLIFIED
             _cart.value = PosCartState(
                 lines = lines,
                 selectedCustomerId = sale.customerId,
                 discountText = if (sale.discountAmount > 0) sale.discountAmount.toString() else "",
+                applyTax = sale.taxAmount > 0.0 || state.activeBusiness?.taxEnabled == true,
+                paymentMethod = parsedMethod,
+                paidText = if (sale.paidAmount > 0.0) sale.paidAmount.toString() else "",
+                invoiceType = parsedInvType,
+                notes = sale.notes,
                 resumedSaleId = sale.id
             )
             _snackbar.value = "تم استرجاع الفاتورة المعلقة ${sale.invoiceNumber}"
@@ -624,6 +662,11 @@ class MainPosViewModel(
 
     fun recordCustomerPayment(customer: CustomerEntity, amount: Double, method: PaymentMethod, notes: String) {
         val state = uiState.value
+        if (!state.hasPermission(PermissionKey.MANAGE_CUSTOMERS)) {
+            _snackbar.value = "ليس لديك صلاحية تحصيل ديون العملاء"
+            return
+        }
+        if (amount <= 0.0) return
         val bizId = state.activeBusiness?.id ?: return
         val branchId = state.activeBranch?.id ?: return
         viewModelScope.launch {
@@ -642,6 +685,9 @@ class MainPosViewModel(
         }
     }
 
+    suspend fun loadPurchaseItems(purchaseId: String): List<PurchaseItemEntity> =
+        repo.getPurchaseItems(purchaseId)
+
     fun commitPurchase(
         supplier: SupplierEntity,
         lines: List<PurchaseLineInput>,
@@ -650,13 +696,22 @@ class MainPosViewModel(
         notes: String
     ) {
         val state = uiState.value
+        if (!state.hasPermission(PermissionKey.MANAGE_SUPPLIERS)) {
+            _snackbar.value = "ليس لديك صلاحية تسجيل المشتريات"
+            return
+        }
+        val validLines = lines.filter { it.quantity > 0.0 }
+        if (validLines.isEmpty()) {
+            _snackbar.value = "أضف صنفاً واحداً على الأقل بكمية صحيحة"
+            return
+        }
         val bizId = state.activeBusiness?.id ?: return
         val branchId = state.activeBranch?.id ?: return
         val whId = state.activeWarehouse?.id ?: ""
         viewModelScope.launch {
             repo.commitPurchase(
                 currentUserId, bizId, branchId, whId, supplier,
-                state.activeEmployee?.name ?: "المسؤول", lines, paidAmount, isReturn, notes
+                state.activeEmployee?.name ?: "المسؤول", validLines, paidAmount, isReturn, notes
             )
             _snackbar.value = if (isReturn) "تم تسجيل مرتجع المشتريات" else "تم تسجيل فاتورة الشراء وتحديث المخزون"
         }
@@ -664,6 +719,11 @@ class MainPosViewModel(
 
     fun recordSupplierPayment(supplier: SupplierEntity, amount: Double, method: PaymentMethod, notes: String) {
         val state = uiState.value
+        if (!state.hasPermission(PermissionKey.MANAGE_SUPPLIERS)) {
+            _snackbar.value = "ليس لديك صلاحية سداد الموردين"
+            return
+        }
+        if (amount <= 0.0) return
         val bizId = state.activeBusiness?.id ?: return
         val branchId = state.activeBranch?.id ?: return
         viewModelScope.launch {
@@ -678,6 +738,11 @@ class MainPosViewModel(
     // Accounting & Shifts
     fun recordExpense(category: ExpenseCategory, title: String, amount: Double, method: PaymentMethod, notes: String) {
         val state = uiState.value
+        if (!state.hasPermission(PermissionKey.VIEW_REPORTS) && !state.hasPermission(PermissionKey.CLOSE_SHIFT)) {
+            _snackbar.value = "ليس لديك صلاحية تسجيل المصروفات"
+            return
+        }
+        if (amount <= 0.0 || title.isBlank()) return
         val bizId = state.activeBusiness?.id ?: return
         val branchId = state.activeBranch?.id ?: return
         viewModelScope.launch {

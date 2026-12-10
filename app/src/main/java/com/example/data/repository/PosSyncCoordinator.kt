@@ -300,6 +300,48 @@ class PosSyncCoordinator(
                 )
             )
         }
+        pullSyncCollection(userId, "product_variants") { doc ->
+            val p = doc.payload
+            dao.upsertVariant(
+                ProductVariantEntity(
+                    id = doc.entityId,
+                    businessId = doc.businessId,
+                    productId = p["productId"]?.toString() ?: "",
+                    size = p["size"]?.toString() ?: "",
+                    color = p["color"]?.toString() ?: "",
+                    model = p["model"]?.toString() ?: "",
+                    sku = p["sku"]?.toString() ?: doc.entityId,
+                    barcode = p["barcode"]?.toString() ?: doc.entityId,
+                    purchasePrice = (p["purchasePrice"] as? Number)?.toDouble() ?: 0.0,
+                    sellingPrice = (p["sellingPrice"] as? Number)?.toDouble() ?: 0.0,
+                    stockQty = (p["stockQty"] as? Number)?.toDouble() ?: doc.quantity,
+                    updatedAt = doc.updatedAtEpoch
+                )
+            )
+        }
+        pullSyncCollection(userId, "purchases") { doc ->
+            val p = doc.payload
+            dao.upsertPurchase(
+                PurchaseEntity(
+                    id = doc.entityId,
+                    businessId = doc.businessId,
+                    branchId = doc.branchId,
+                    warehouseId = p["warehouseId"]?.toString() ?: "",
+                    invoiceNumber = p["invoiceNumber"]?.toString() ?: doc.title,
+                    supplierId = p["supplierId"]?.toString() ?: "",
+                    supplierName = p["supplierName"]?.toString() ?: "",
+                    employeeName = p["employeeName"]?.toString() ?: "",
+                    totalAmount = (p["totalAmount"] as? Number)?.toDouble() ?: doc.amount,
+                    paidAmount = (p["paidAmount"] as? Number)?.toDouble() ?: 0.0,
+                    remainingAmount = (p["remainingAmount"] as? Number)?.toDouble() ?: 0.0,
+                    isReturn = p["isReturn"] as? Boolean ?: false,
+                    notes = p["notes"]?.toString() ?: "",
+                    itemsSummary = p["itemsSummary"]?.toString() ?: "",
+                    createdAt = (p["createdAt"] as? Number)?.toLong() ?: doc.updatedAtEpoch,
+                    updatedAt = doc.updatedAtEpoch
+                )
+            )
+        }
         pullSyncCollection(userId, "expenses") { doc ->
             val p = doc.payload
             dao.upsertExpense(

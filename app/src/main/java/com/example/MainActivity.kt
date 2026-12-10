@@ -335,6 +335,10 @@ private fun AuthenticatedPosShell(
                                 moreSubRoute = MoreSubRoute.NOTIFICATIONS
                             },
                             onNavigateToPos = { currentTab = MainTab.POS },
+                            onNavigateToPurchases = {
+                                currentTab = MainTab.MORE
+                                moreSubRoute = MoreSubRoute.PURCHASES
+                            },
                             onNavigateToInventory = { currentTab = MainTab.INVENTORY },
                             onNavigateToCustomers = {
                                 currentTab = MainTab.MORE
@@ -367,6 +371,7 @@ private fun AuthenticatedPosShell(
                             viewModel = viewModel,
                             activeSubRoute = moreSubRoute,
                             onSubRouteChange = { moreSubRoute = it },
+                            onNavigateToInventory = { currentTab = MainTab.INVENTORY },
                             onSignedOut = onSignedOut
                         )
                     }

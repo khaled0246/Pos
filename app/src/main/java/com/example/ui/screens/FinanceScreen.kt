@@ -294,9 +294,9 @@ fun FinanceScreen(
                                         FinanceRow(if (strings.isArabic) "مبيعات نقدية" else "Cash Sales", formatEgp(activeShift.cashSalesTotal, strings.isArabic), ProfitGreen)
                                         FinanceRow(if (strings.isArabic) "مبيعات بطاقة" else "Card Sales", formatEgp(activeShift.cardSalesTotal, strings.isArabic), SlateTertiary)
                                         FinanceRow(if (strings.isArabic) "محفظة إلكترونية" else "E-Wallet Sales", formatEgp(activeShift.walletSalesTotal, strings.isArabic), EmeraldPrimary)
-                                        FinanceRow(if (strings.isArabic) "تحصيلات عملاء" else "Cash Collections", formatEgp(activeShift.cashCollectionsTotal, strings.isArabic), ProfitGreen)
-                                        FinanceRow(if (strings.isArabic) "مصروفات نقدية" else "Cash Expenses", "- ${formatEgp(activeShift.cashExpensesTotal, strings.isArabic)}", DangerRed)
-                                        FinanceRow(if (strings.isArabic) "مرتجعات نقدية" else "Cash Refunds", "- ${formatEgp(activeShift.cashRefundsTotal, strings.isArabic)}", DangerRed)
+                                        FinanceRow(if (strings.isArabic) "تحصيلات ومستردات نقدية" else "Cash Collections & Refunds", formatEgp(activeShift.cashCollectionsTotal, strings.isArabic), ProfitGreen)
+                                        FinanceRow(if (strings.isArabic) "مصروفات ومشتريات نقدية" else "Cash Expenses & Purchases", "- ${formatEgp(activeShift.cashExpensesTotal, strings.isArabic)}", DangerRed)
+                                        FinanceRow(if (strings.isArabic) "مرتجعات مبيعات نقدية" else "Sales Cash Refunds", "- ${formatEgp(activeShift.cashRefundsTotal, strings.isArabic)}", DangerRed)
                                         HorizontalDivider()
                                         FinanceRow(
                                             if (strings.isArabic) "النقدية المتوقعة بالدرج" else "Expected Drawer Cash",

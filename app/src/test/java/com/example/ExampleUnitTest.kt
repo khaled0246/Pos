@@ -3,6 +3,7 @@ package com.example
 import com.example.core.i18n.formatEgp
 import com.example.core.i18n.formatQty
 import com.example.data.local.*
+import com.example.data.repository.PosRepository
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -34,6 +35,44 @@ class ExampleUnitTest {
         assertFalse(cashier.hasPermission(PermissionKey.DELETE_INVOICE))
         assertFalse(cashier.hasPermission(PermissionKey.VIEW_PROFIT))
         assertFalse(cashier.hasPermission(PermissionKey.EDIT_PRICES))
+
+        val manager = EmployeeEntity(
+            id = "e3",
+            businessId = "b1",
+            branchId = "br1",
+            name = "Manager",
+            roleCode = RoleType.MANAGER.name,
+            permissionsCsv = RolePermissionsDefaults.permissionsFor(RoleType.MANAGER).joinToString(",") { it.name }
+        )
+        assertTrue(manager.hasPermission(PermissionKey.EDIT_PRICES))
+        assertTrue(manager.hasPermission(PermissionKey.PROCESS_RETURN))
+        assertFalse(manager.hasPermission(PermissionKey.DELETE_INVOICE))
+        assertFalse(manager.hasPermission(PermissionKey.MANAGE_EMPLOYEES))
+
+        val warehouse = EmployeeEntity(
+            id = "e4",
+            businessId = "b1",
+            branchId = "br1",
+            name = "Keeper",
+            roleCode = RoleType.WAREHOUSE_KEEPER.name,
+            permissionsCsv = RolePermissionsDefaults.permissionsFor(RoleType.WAREHOUSE_KEEPER).joinToString(",") { it.name }
+        )
+        assertTrue(warehouse.hasPermission(PermissionKey.MANAGE_INVENTORY))
+        assertTrue(warehouse.hasPermission(PermissionKey.MANAGE_SUPPLIERS))
+        assertFalse(warehouse.hasPermission(PermissionKey.VIEW_PROFIT))
+        assertFalse(warehouse.hasPermission(PermissionKey.CLOSE_SHIFT))
+
+        val accountant = EmployeeEntity(
+            id = "e5",
+            businessId = "b1",
+            branchId = "br1",
+            name = "Accountant",
+            roleCode = RoleType.ACCOUNTANT.name,
+            permissionsCsv = RolePermissionsDefaults.permissionsFor(RoleType.ACCOUNTANT).joinToString(",") { it.name }
+        )
+        assertTrue(accountant.hasPermission(PermissionKey.VIEW_REPORTS))
+        assertTrue(accountant.hasPermission(PermissionKey.VIEW_PROFIT))
+        assertFalse(accountant.hasPermission(PermissionKey.MANAGE_INVENTORY))
     }
 
     @Test
@@ -41,7 +80,27 @@ class ExampleUnitTest {
         assertEquals("1,250 ج.م", formatEgp(1250.0, isArabic = true))
         assertEquals("1,250.50 EGP", formatEgp(1250.5, isArabic = false))
         assertEquals("5", formatQty(5.0))
+        assertEquals("0", formatQty(0.0))
         assertEquals("2.75", formatQty(2.75))
+        assertEquals("1.5", formatQty(1.50))
+        assertEquals("0.25", formatQty(0.25))
+    }
+
+    @Test
+    fun `ean13 barcode generator produces valid Egyptian 622 barcodes with GS1 check digit`() {
+        repeat(25) {
+            val code = PosRepository.generateEan13()
+            assertEquals("EAN-13 must have 13 digits: $code", 13, code.length)
+            assertTrue("Egyptian GS1 prefix must be 622: $code", code.startsWith("622"))
+            assertTrue("All characters must be digits: $code", code.all { it.isDigit() })
+
+            val bodySum = (0 until 12).sumOf { idx ->
+                val d = code[idx] - '0'
+                if (idx % 2 == 0) d else d * 3
+            }
+            val expectedCheck = (10 - (bodySum % 10)) % 10
+            assertEquals("Invalid GS1 check digit for $code", expectedCheck, code[12] - '0')
+        }
     }
 
     @Test

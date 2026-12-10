@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalStrings
 import com.example.core.i18n.formatDateTime
 import com.example.core.i18n.formatEgp
+import com.example.core.i18n.formatQty
 import com.example.core.i18n.formatShortDate
 import com.example.data.local.*
 import com.example.ui.SmartPosUiState
@@ -40,6 +41,7 @@ fun DashboardScreen(
     onSyncNow: () -> Unit,
     onOpenNotifications: () -> Unit,
     onNavigateToPos: () -> Unit,
+    onNavigateToPurchases: () -> Unit,
     onNavigateToInventory: () -> Unit,
     onNavigateToCustomers: () -> Unit,
     onNavigateToSuppliers: () -> Unit,
@@ -211,46 +213,82 @@ fun DashboardScreen(
             }
         }
 
-        // Quick Action Banner -> POS Cashier
+        // Quick Action Row -> POS Cashier + Purchases
         item {
-            ElevatedCard(
-                onClick = onNavigateToPos,
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dashboard_quick_pos_btn")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
+                ElevatedCard(
+                    onClick = onNavigateToPos,
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .weight(1f)
+                        .testTag("dashboard_quick_pos_btn")
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (strings.isArabic) "بدء عملية بيع سريعة" else "Launch Fast Cashier",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Text(
-                            text = if (strings.isArabic) "امسح الباركود أو اختر المنتجات لإصدار فاتورة فورية" else "Scan barcodes or tap items to checkout",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                        )
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
-                        shape = MaterialTheme.shapes.medium
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (strings.isArabic) "كاشير البيع" else "Fast Cashier",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Text(
+                                text = if (strings.isArabic) "إصدار فاتورة بيع" else "New sale",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            )
+                        }
                         Icon(
                             Icons.Default.PointOfSale,
                             contentDescription = strings.navPos,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(12.dp)
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+
+                ElevatedCard(
+                    onClick = onNavigateToPurchases,
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("dashboard_quick_purchases_btn")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (strings.isArabic) "المشتريات" else "Purchases",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = if (strings.isArabic) "شراء من الموردين" else "Buy stock",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Icon(
+                            Icons.Default.AddShoppingCart,
+                            contentDescription = strings.purchasesTitle,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                 }
@@ -398,7 +436,7 @@ fun DashboardScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = "${qty.toInt()} × • ${formatEgp(rev, strings.isArabic)}",
+                                    text = "${formatQty(qty)} × • ${formatEgp(rev, strings.isArabic)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )

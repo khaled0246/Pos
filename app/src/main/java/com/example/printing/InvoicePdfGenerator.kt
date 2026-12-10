@@ -14,6 +14,7 @@ import android.text.TextPaint
 import androidx.core.content.FileProvider
 import com.example.core.i18n.formatDateTime
 import com.example.core.i18n.formatEgp
+import com.example.core.i18n.formatQty
 import com.example.data.local.*
 import java.io.File
 import java.io.FileOutputStream
@@ -98,7 +99,7 @@ object InvoicePdfGenerator {
         if (saleItems.isNotEmpty()) {
             for (item in saleItems) {
                 val variantTxt = if (item.variantLabel.isNotBlank()) " (${item.variantLabel})" else ""
-                val line = "${item.productName}$variantTxt — ${item.quantity.toInt()} × ${formatEgp(item.unitPrice, true)} = ${formatEgp(item.lineTotal, true)}"
+                val line = "${item.productName}$variantTxt — ${formatQty(item.quantity)} × ${formatEgp(item.unitPrice, true)} = ${formatEgp(item.lineTotal, true)}"
                 y = drawWrappedText(canvas, line, bodyPaint, contentWidth, margin, y + 2f, Layout.Alignment.ALIGN_NORMAL)
             }
         } else if (invoice.itemsSummary.isNotBlank()) {
@@ -141,7 +142,8 @@ object InvoicePdfGenerator {
         doc.finishPage(page)
 
         val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
-        val file = File(dir, "invoice_${invoice.invoiceNumber}.pdf")
+        val safeNo = invoice.invoiceNumber.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val file = File(dir, "invoice_${safeNo}.pdf")
         FileOutputStream(file).use { out -> doc.writeTo(out) }
         doc.close()
         return file
@@ -254,6 +256,93 @@ object InvoicePdfGenerator {
         doc.finishPage(page)
         val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
         val file = File(dir, "statement_${customer.id}.pdf")
+        FileOutputStream(file).use { out -> doc.writeTo(out) }
+        doc.close()
+        return file
+    }
+
+    fun generatePurchaseBillPdf(
+        context: Context,
+        business: BusinessEntity,
+        purchase: PurchaseEntity,
+        items: List<PurchaseItemEntity>
+    ): File {
+        val pageWidth = 595
+        val estimatedHeight = maxOf(842, 340 + (items.size * 28))
+        val doc = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, estimatedHeight, 1).create()
+        val page = doc.startPage(pageInfo)
+        val canvas = page.canvas
+        canvas.drawColor(Color.WHITE)
+
+        val margin = 36f
+        val contentWidth = (pageWidth - margin * 2).toInt()
+        var y = 36f
+
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 11f
+        }
+        val mutedPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.DKGRAY
+            textSize = 10f
+        }
+        val linePaint = Paint().apply {
+            color = Color.LTGRAY
+            strokeWidth = 1f
+        }
+
+        y = drawWrappedText(canvas, business.name, titlePaint, contentWidth, margin, y, Layout.Alignment.ALIGN_CENTER)
+        if (business.phone.isNotBlank()) {
+            y = drawWrappedText(canvas, "هاتف: ${business.phone}", mutedPaint, contentWidth, margin, y + 2f, Layout.Alignment.ALIGN_CENTER)
+        }
+        y += 8f
+        canvas.drawLine(margin, y, pageWidth - margin, y, linePaint)
+        y += 8f
+
+        val docType = if (purchase.isReturn) "إشعار مرتجع مشتريات" else "فاتورة مشتريات من مورد"
+        y = drawWrappedText(canvas, "$docType #${purchase.invoiceNumber}", titlePaint, contentWidth, margin, y, Layout.Alignment.ALIGN_NORMAL)
+        y = drawWrappedText(canvas, "المورد: ${purchase.supplierName}", bodyPaint, contentWidth, margin, y + 4f, Layout.Alignment.ALIGN_NORMAL)
+        y = drawWrappedText(canvas, "التاريخ: ${formatDateTime(purchase.createdAt, true)}", bodyPaint, contentWidth, margin, y + 2f, Layout.Alignment.ALIGN_NORMAL)
+        if (purchase.employeeName.isNotBlank()) {
+            y = drawWrappedText(canvas, "المسؤول: ${purchase.employeeName}", bodyPaint, contentWidth, margin, y + 2f, Layout.Alignment.ALIGN_NORMAL)
+        }
+
+        y += 8f
+        canvas.drawLine(margin, y, pageWidth - margin, y, linePaint)
+        y += 8f
+
+        if (items.isNotEmpty()) {
+            items.forEach { item ->
+                val line = "${item.productName} — ${formatQty(item.quantity)} × ${formatEgp(item.unitCost, true)} = ${formatEgp(item.lineTotal, true)}"
+                y = drawWrappedText(canvas, line, bodyPaint, contentWidth, margin, y + 3f, Layout.Alignment.ALIGN_NORMAL)
+            }
+        } else if (purchase.itemsSummary.isNotBlank()) {
+            y = drawWrappedText(canvas, purchase.itemsSummary, bodyPaint, contentWidth, margin, y + 3f, Layout.Alignment.ALIGN_NORMAL)
+        }
+
+        y += 8f
+        canvas.drawLine(margin, y, pageWidth - margin, y, linePaint)
+        y += 8f
+
+        y = drawWrappedText(canvas, "الإجمالي: ${formatEgp(purchase.totalAmount, true)}", titlePaint, contentWidth, margin, y, Layout.Alignment.ALIGN_NORMAL)
+        y = drawWrappedText(canvas, "المدفوع: ${formatEgp(purchase.paidAmount, true)}", bodyPaint, contentWidth, margin, y + 3f, Layout.Alignment.ALIGN_NORMAL)
+        if (purchase.remainingAmount > 0.0) {
+            y = drawWrappedText(canvas, "المتبقي آجل: ${formatEgp(purchase.remainingAmount, true)}", bodyPaint, contentWidth, margin, y + 3f, Layout.Alignment.ALIGN_NORMAL)
+        }
+        if (purchase.notes.isNotBlank()) {
+            y = drawWrappedText(canvas, "ملاحظات: ${purchase.notes}", mutedPaint, contentWidth, margin, y + 6f, Layout.Alignment.ALIGN_NORMAL)
+        }
+
+        doc.finishPage(page)
+        val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
+        val safeNo = purchase.invoiceNumber.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val file = File(dir, "purchase_${safeNo}.pdf")
         FileOutputStream(file).use { out -> doc.writeTo(out) }
         doc.close()
         return file
